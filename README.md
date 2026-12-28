@@ -18,8 +18,11 @@ Abrí `http://localhost:5173`, ponete auriculares **con cable** y tocá **Cantar
 - **12 estilos** listos (trap, hit, natural, perreo, coro, vocoder, demonio, ardilla, etc.) y los tuyos, que quedan guardados.
 - **8 pads en vivo** para tirar eco, repetir, meter coro o cambiar la voz mientras cantás. Se mantienen apretados o quedan fijos.
 - **Efectos**: tono y timbre por separado, armonías, doblaje, vocoder, compresor, saturación, eco sincronizado al tempo y reverb.
-- **Base**: cargás un MP3, WAV o M4A y detecta la tonalidad y el tempo.
-- **Tomas**: grabás voz y base por separado, ajustás la mezcla y la sincronía, y exportás MP3, WAV o sólo la voz.
+- **Bases incluidas**: trap, reguetón, cumbia, balada o sólo pulso. Se arman en el momento, en la tonalidad y el tempo que elijas.
+- **Tu base**: cargás un MP3, WAV o M4A, detecta la tonalidad y el tempo, y queda guardada para la próxima.
+- **Grabar**: cuenta cuatro antes de arrancar para que entres a tiempo (se puede apagar).
+- **Tomas**: voz y base se guardan por separado; ajustás el volumen de cada una y la sincronía después, y exportás MP3, WAV o sólo la voz. Si la página se cierra grabando, al volver se recupera lo que habías cantado.
+- **Letra**: la pegás en su pestaña y la leés mientras cantás.
 
 ### Teclado
 
@@ -38,7 +41,7 @@ Son archivos estáticos: subí la carpeta a cualquier hosting. Tiene que ser **H
 
 - **Los auriculares Bluetooth suman mucha demora** (típicamente entre 100 y 300 ms) y la app no puede evitarlo. Para cantar en vivo, cable.
 - El motor de voz agrega unos 10 ms. El resto de la demora depende del dispositivo y del navegador; la app muestra la estimación arriba a la izquierda.
-- Sin auriculares, el micrófono toma el parlante y acopla. Apagá "Oírme" si vas a grabar así.
+- Sin auriculares, el micrófono toma el parlante y acopla. Si se acopla, la app apaga "Oírme" sola; si vas a grabar así, apagalo vos antes.
 - La detección de tonalidad puede confundir una mayor con su relativa menor. Las dos usan las mismas notas, así que el autotune suena igual.
 - Las tomas se guardan en el navegador. Si borrás los datos del sitio, se borran: exportá las que te importen.
 
@@ -50,7 +53,9 @@ js/app.js            Estado, controles, pads, base y tomas
 js/engine.js         Grafo de Web Audio: micrófono, efectos, monitor, grabación
 js/stage.js          Dibujo de la afinación en vivo
 js/presets.js        Estilos y pads (para agregar uno, se edita acá)
+js/beats.js          Bases incluidas (se sintetizan, no hay archivos de audio)
 js/analysis.js       Detección de tonalidad y tempo
+js/worker.js         Corre el análisis y las bases en otro hilo
 js/takes.js          Tomas: almacenamiento, mezcla y exportación
 audio/voice-engine.js  Motor de voz (AudioWorklet)
 audio/recorder.js    Grabador (AudioWorklet)
@@ -65,7 +70,7 @@ El motor detecta la nota con YIN, elige la nota permitida más cercana y corre l
 npm test
 ```
 
-Miden el motor de verdad: precisión del detector, que la salida quede en la nota correcta, que las notas prohibidas no suenen, niveles, y la detección de tonalidad y tempo sobre bases generadas.
+Miden el motor de verdad: precisión del detector, que la salida quede en la nota correcta, que las notas prohibidas no suenen, niveles, la detección de tonalidad y tempo, que las bases incluidas estén en tono, a tempo y sin salto al repetirse, y que la grabación arranque en el momento justo.
 
 ## Licencias de terceros
 
