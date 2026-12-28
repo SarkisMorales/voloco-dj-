@@ -1,6 +1,15 @@
 /* Graba en paralelo dos buses estéreo: entrada 0 = voz procesada, entrada 1 = base. */
 const SIZE = 4096;
 
+/** Los picos de la voz se redondean igual que en el monitor, en vez de cortarse de golpe. */
+const soft = (x) => {
+  const a = x < 0 ? -x : x;
+  if (a <= 0.75) return x;
+  const y = 0.75 + 0.24 * Math.tanh((a - 0.75) / 0.25);
+  return x < 0 ? -y : y;
+};
+const hard = (x) => Math.max(-1, Math.min(1, x));
+
 registerProcessor('take-recorder', class extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -30,13 +39,13 @@ registerProcessor('take-recorder', class extends AudioWorkletProcessor {
     if (!this.on) return true;
     const n = 128;
     for (let b = 0; b < 2; b++) {
-      const src = inputs[b];
+      const src = inputs[b], cap = b ? hard : soft;
       const dst = b ? this.beat : this.voice;
       const l = src && src[0], r = src && (src[1] || src[0]);
       for (let i = 0; i < n; i++) {
         const k = (this.fill + i) * 2;
-        dst[k] = l ? Math.max(-1, Math.min(1, l[i])) * 32767 : 0;
-        dst[k + 1] = r ? Math.max(-1, Math.min(1, r[i])) * 32767 : 0;
+        dst[k] = l ? cap(l[i]) * 32767 : 0;
+        dst[k + 1] = r ? cap(r[i]) * 32767 : 0;
       }
     }
     this.fill += n;

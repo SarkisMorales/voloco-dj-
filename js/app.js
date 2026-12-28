@@ -35,10 +35,15 @@ try {
   }
 } catch { /* sin guardado previo */ }
 let saveTimer;
+const saveNow = () => {
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* privado */ }
+};
 const persist = () => {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* privado */ } }, 250);
+  saveTimer = setTimeout(saveNow, 250);
 };
+addEventListener('pagehide', saveNow);
 
 const engine = new LiveEngine();
 const stage = new Stage($('ribbon'));
@@ -429,18 +434,21 @@ $('device').onchange = (e) => {
 };
 $('settings').onclick = () => { listDevices(); $('dlg').showModal(); };
 
+let hit = null, shown = '', lastLevel = 0, centsAvg = 0;
 engine.addEventListener('state', () => {
   $('mic').setAttribute('aria-pressed', engine.source === 'mic');
   if (!engine.live) {
     stage.target = null;
-    $('note').textContent = '';
-    $('cents').textContent = '';
+    $('note').textContent = $('cents').textContent = shown = '';
+    if (hit != null) pianoKeys[hit].classList.remove('hit');
+    hit = null;
+    lock?.release().catch(() => {});
+    lock = null;
     $('intro').hidden = false;
     if (engine.recording) stopRec();
   }
 });
 
-let hit = null, shown = '', lastLevel = 0, centsAvg = 0;
 engine.addEventListener('status', ({ detail: s }) => {
   if (!engine.live) return;
   stage.push(s);
@@ -461,7 +469,8 @@ engine.addEventListener('status', ({ detail: s }) => {
 setInterval(() => {
   const db = 20 * Math.log10(Math.max(lastLevel, 1e-5));
   const f = Math.max(0, Math.min(1, (db + 80) / 80));
-  $('level').firstElementChild.style.transform = `scaleX(${engine.live ? f : 0})`;
+  // En pantalla sólo importa la zona en la que se canta; con 80 dB la barra se ve siempre llena.
+  $('level').firstElementChild.style.transform = `scaleX(${engine.live ? Math.max(0, (db + 45) / 45) : 0})`;
   $('level').classList.toggle('hot', lastLevel > 0.98);
   $('meter').firstElementChild.style.transform = `scaleX(${engine.live ? f : 0})`;
   $('meter').lastElementChild.style.left = `${((S.gateDb + 80) / 80) * 100}%`;

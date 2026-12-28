@@ -109,6 +109,12 @@ test('la compuerta silencia el ruido de fondo', () => {
   assert.ok(rms(run(noise, { gateDb: -45 }).L) < 1e-6);
 });
 
+test('con la compuerta apagada pasa hasta lo más bajito', () => {
+  const quiet = sung.map((v) => v * 0.0001);
+  const { L } = run(quiet, { gateDb: -80, tune: false });
+  assert.ok(rms(L) * Math.SQRT2 > rms(quiet) * 0.9);
+});
+
 test('el repetidor toca en bucle el último tramo', () => {
   const len = 0.1;
   const { L } = run(sung, { mask: AM }, SR, (e, i) => { if (i === 128 * 600) e.setParams({ stutter: len }); });

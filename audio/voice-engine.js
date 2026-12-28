@@ -559,7 +559,7 @@ export class VoiceEngine {
     this.compThr = -12 - 18 * c;
     this.compSlope = 1 - 1 / (1 + 5 * c);
     this.compMake = dbToGain(-this.compThr * this.compSlope * 0.5);
-    this.gateThr = dbToGain(p.gateDb);
+    this.gateThr = p.gateDb <= -80 ? 0 : dbToGain(p.gateDb); // -80 = apagada
     this.speedK = p.speedMs <= 1 ? 1 : 1 - Math.exp(-(this.hop / this.sr) / (p.speedMs / 1000));
   }
 
