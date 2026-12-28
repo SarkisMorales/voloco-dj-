@@ -17,7 +17,7 @@ registerProcessor('take-recorder', class extends AudioWorkletProcessor {
     this.fill = 0;
     this.alloc();
     this.port.onmessage = ({ data }) => {
-      if (data === 'start') { this.fill = 0; this.on = true; }
+      if (data.start != null) { this.fill = 0; this.on = true; this.at = data.start; }
       else if (data === 'stop') { this.on = false; this.flush(); this.port.postMessage({ done: true }); }
     };
   }
@@ -36,7 +36,7 @@ registerProcessor('take-recorder', class extends AudioWorkletProcessor {
   }
 
   process(inputs) {
-    if (!this.on) return true;
+    if (!this.on || currentTime < this.at) return true;
     const n = 128;
     for (let b = 0; b < 2; b++) {
       const src = inputs[b], cap = b ? hard : soft;

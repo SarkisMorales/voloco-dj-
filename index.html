@@ -38,6 +38,7 @@
     <canvas id="ribbon" aria-hidden="true"></canvas>
     <div class="now" aria-hidden="true"><b id="note"></b><span id="cents"></span></div>
     <p id="lat"></p>
+    <div id="count" role="status" aria-live="assertive"></div>
     <div id="intro">
       <h2>Cantá, que yo te afino</h2>
       <p>Ponete auriculares con cable. Si suena por el parlante, el micrófono lo vuelve a tomar y acopla.</p>
@@ -83,14 +84,18 @@
 
     <section class="panel" data-tab="beat" aria-label="Base">
       <h3>Base</h3>
-      <label id="drop"><input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac"><b id="beatname">Cargar una base</b><span id="beatinfo">MP3, WAV o M4A. Detecto la tonalidad y el tempo.</span></label>
+      <div class="field"><span>Bases incluidas, en tu tonalidad y tempo</span><div id="beats" class="chips"></div></div>
+      <label id="drop"><input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac"><b id="beatname"></b><span id="beatinfo"></span></label>
       <div id="beatctl" hidden>
-        <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Posición de la base">
-        <div class="row"><span id="btime">0:00</span><label class="check"><input type="checkbox" id="loop"><span>Repetir</span></label><span id="bdur">0:00</span></div>
+        <div id="beatfile">
+          <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Posición de la base">
+          <div class="row"><span id="btime">0:00</span><label class="check"><input type="checkbox" id="loop"><span>Repetir</span></label><button type="button" id="nobeat" class="link">Quitar</button><span id="bdur">0:00</span></div>
+        </div>
         <label class="check"><input type="checkbox" id="auto"><span>Arrancarla al grabar</span></label>
+        <label class="check"><input type="checkbox" id="countin"><span>Contar cuatro antes de grabar</span></label>
       </div>
       <div id="s-beat"></div>
-      <div class="field"><label for="bpm">Tempo (sincroniza el eco)</label>
+      <div class="field"><label for="bpm">Tempo (base y eco)</label>
         <div class="row tempo"><input type="number" id="bpm" min="40" max="240" step="0.5" inputmode="decimal"><span>BPM</span><button id="half">÷2</button><button id="dbl">×2</button><button id="tap">Marcar</button></div>
       </div>
     </section>
@@ -108,7 +113,7 @@
     <button id="mic" aria-pressed="false"><svg><use href="#i-mic"/></svg><span>Micrófono</span></button>
     <button id="mon" aria-pressed="true"><svg><use href="#i-ear"/></svg><span>Oírme</span></button>
     <button id="rec" aria-pressed="false" aria-label="Grabar"><i></i></button>
-    <button id="play" aria-pressed="false" disabled><svg><use href="#i-play"/></svg><span>Base</span></button>
+    <button id="play" aria-pressed="false"><svg><use href="#i-play"/></svg><span>Base</span></button>
     <output id="clock">0:00</output>
   </footer>
 </div>
@@ -136,7 +141,7 @@
   </form>
 </dialog>
 
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="toast"><span role="status" aria-live="polite"></span><button type="button" hidden></button></div>
 <audio id="player" hidden></audio>
 <script type="module" src="js/app.js"></script>
 </body>

@@ -57,6 +57,12 @@ test('la mezcla adelanta la voz lo indicado y no satura', () => {
   assert.equal(mixTake({ voice, beat: beatPcm, sampleRate, syncMs: 50 }, { voiceOnly: true }), voice);
 });
 
+test('la mezcla respeta los volúmenes de voz y base', () => {
+  const t = { voice: Int16Array.of(1000, 1000), beat: Int16Array.of(400, 400), sampleRate: 1000, syncMs: 0 };
+  assert.deepEqual([...mixTake({ ...t, voiceVol: 1.5, beatVol: 0.5 })], [1700, 1700]);
+  assert.deepEqual([...mixTake({ ...t, beatVol: 0 })], [1000, 1000]);
+});
+
 test('el WAV tiene un encabezado correcto', async () => {
   const buf = new DataView(await encodeWav(new Int16Array([1, 2, 3, 4]), 48000).arrayBuffer());
   assert.equal(buf.byteLength, 52);

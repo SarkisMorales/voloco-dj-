@@ -2,7 +2,10 @@ import { LiveEngine } from './engine.js';
 import { Stage } from './stage.js';
 import { PADS, PRESETS } from './presets.js';
 import { DELAY_DIVS, HARMONIES, MAX_HARMONIES, NOTES, NOTES_EN, SCALES, maskFor, noteName } from './theory.js';
-import { TakeBuilder, deleteTake, encodeMp3, encodeWav, loadTakes, mixTake, saveTake } from './takes.js';
+import {
+  Backup, TakeBuilder, clearBackup, deleteTake, encodeMp3, encodeWav, kvGet, kvSet, loadTakes, mixTake, recoverTake, saveTake, withAudio,
+} from './takes.js';
+import { BEATS } from './beats.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -21,7 +24,7 @@ const DEFAULTS = {
   root: 9, scale: 'minor', custom: null,
   preset: 'trap', voice: clone(PRESETS[0].voice), fx: clone(PRESETS[0].fx), mine: [],
   inputGain: 1, gateDb: -52, monitor: true, monitorVol: 0.9, device: '',
-  beatVol: 0.7, bpm: 90, loop: false, autoBeat: true,
+  beatVol: 0.7, bpm: 90, loop: false, autoBeat: true, beatKind: '', countIn: true,
   syncAuto: true, sync: 60, latch: false, tab: 'live',
 };
 const S = clone(DEFAULTS);
@@ -32,6 +35,7 @@ try {
     S.voice = { ...DEFAULTS.voice, ...old.voice };
     S.fx = { ...DEFAULTS.fx, ...old.fx };
     if (!SCALES[S.scale]) S.scale = 'minor';
+    if (!BEATS[S.beatKind]) S.beatKind = '';
   }
 } catch { /* sin guardado previo */ }
 let saveTimer;
@@ -52,12 +56,21 @@ const mask = () => S.custom || maskFor(S.root, S.scale);
 const presets = () => [...PRESETS, ...S.mine];
 const current = () => presets().find((p) => p.id === S.preset) || PRESETS[0];
 
-let toastTimer;
-function toast(msg, ms = 4200) {
-  $('toast').textContent = msg;
-  $('toast').classList.add('on');
+/** Aviso breve. `action` = { label, run }; `after` corre si se fue sin usar la acción. */
+let toastTimer, toastAfter;
+function toast(msg, ms = 4200, action, after) {
+  const box = $('toast'), btn = box.lastElementChild;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => $('toast').classList.remove('on'), ms);
+  const pending = toastAfter;
+  toastAfter = after;
+  pending?.();
+  box.firstElementChild.textContent = msg;
+  btn.hidden = !action;
+  btn.textContent = action?.label || '';
+  const close = () => { clearTimeout(toastTimer); box.classList.remove('on'); };
+  btn.onclick = () => { toastAfter = null; close(); action.run(); };
+  box.classList.add('on');
+  toastTimer = setTimeout(() => { close(); const f = toastAfter; toastAfter = null; f?.(); }, ms);
 }
 
 /** Manda al motor el estado más los efectos que estén apretados. */
@@ -197,8 +210,9 @@ const toggle = (id, getV, setV) => {
 };
 toggle('tune', () => S.voice.tune, (v) => { S.voice.tune = v; });
 toggle('latch', () => S.latch, (v) => { S.latch = v; if (!v) { held.clear(); paintPads(); } });
-toggle('loop', () => S.loop, (v) => { S.loop = v; engine.setLoop(v); });
+toggle('loop', () => S.loop, (v) => { S.loop = v; });
 toggle('auto', () => S.autoBeat, (v) => { S.autoBeat = v; });
+toggle('countin', () => S.countIn, (v) => { S.countIn = v; });
 toggle('syncauto', () => S.syncAuto, (v) => { S.syncAuto = v; });
 painters.push(() => {
   $('s-sync').hidden = S.syncAuto;
@@ -276,6 +290,11 @@ function paintPresetState() {
 }
 function usePreset(id) {
   const p = presets().find((x) => x.id === id);
+  if (isTouched()) {
+    const { preset, voice, fx } = S, name = current().name;
+    toast(id === preset ? `${name} volvió a como venía.` : `Cambiaste a ${p.name}. Tus retoques de ${name} no estaban guardados.`, 7000,
+      { label: 'Recuperarlos', run: () => { Object.assign(S, { preset, voice, fx }); refresh(); } });
+  }
   S.preset = id;
   S.voice = { ...clone(DEFAULTS.voice), ...clone(p.voice) };
   S.fx = { ...clone(DEFAULTS.fx), ...clone(p.fx) };
@@ -284,25 +303,29 @@ function usePreset(id) {
 }
 function onSaveButton() {
   if (!isTouched() && S.mine.some((x) => x.id === S.preset)) {
-    const name = current().name;
-    S.mine = S.mine.filter((x) => x.id !== S.preset);
+    const gone = current(), i = S.mine.indexOf(gone);
+    S.mine = S.mine.filter((x) => x !== gone);
     paintPresets();
     usePreset('trap');
-    return toast(`Borré el estilo ${name}.`);
+    return toast(`Borré el estilo ${gone.name}.`, 7000, { label: 'Deshacer', run: () => { S.mine.splice(i, 0, gone); paintPresets(); usePreset(gone.id); } });
   }
-  $('pname').value = '';
-  $('dlgsave').returnValue = '';
+  // Si el estilo es tuyo, propone el mismo nombre: guardar encima lo actualiza.
+  $('pname').value = S.mine.some((x) => x.id === S.preset) ? current().name : '';
   $('dlgsave').showModal();
+  $('pname').select();
 }
-$('dlgsave').onclose = () => {
+$('dlgsave').querySelector('form').onsubmit = (e) => {
   const name = $('pname').value.trim();
-  if ($('dlgsave').returnValue !== 'ok' || !name) return;
-  const id = `mine-${Date.now()}`;
-  S.mine.push({ id, name, color: current().color, voice: clone(S.voice), fx: clone(S.fx) });
-  S.preset = id;
+  if (e.submitter?.value !== 'ok' || !name) return;
+  const color = current().color;
+  let mine = S.mine.find((x) => x.name.toLowerCase() === name.toLowerCase());
+  const isNew = !mine;
+  if (isNew) S.mine.push(mine = { id: `mine-${Date.now()}`, name });
+  Object.assign(mine, { color, voice: clone(S.voice), fx: clone(S.fx) });
+  S.preset = mine.id;
   paintPresets();
   refresh();
-  toast(`Guardé ${name}. Queda al final de la fila de estilos.`);
+  toast(isNew ? `Guardé ${name}. Queda al final de la fila de estilos.` : `Actualicé ${name}.`);
 };
 
 /* ---------------- Botones en vivo ---------------- */
@@ -342,7 +365,7 @@ addEventListener('keydown', (e) => {
   if (n >= 1 && n <= PADS.length) pad(PADS[n - 1].id, true);
   else if (e.key.toLowerCase() === 'r') $('rec').click();
   else if (e.key.toLowerCase() === 'm') $('mon').click();
-  else if (e.key === ' ' && !e.target.closest('button,input')) { e.preventDefault(); if (!$('play').disabled) $('play').click(); }
+  else if (e.key === ' ' && !e.target.closest('button,input')) { e.preventDefault(); $('play').click(); }
 });
 addEventListener('keyup', (e) => {
   const n = +e.key;
@@ -445,6 +468,7 @@ engine.addEventListener('state', () => {
     lock?.release().catch(() => {});
     lock = null;
     $('intro').hidden = false;
+    engine.cancelCount?.();
     if (engine.recording) stopRec();
   }
 });
@@ -485,7 +509,7 @@ setInterval(() => {
     $('latinfo').textContent = l && engine.live
       ? `Demora estimada: ${Math.round(l.total)} ms. El motor usa ${Math.round(engine.algoMs)}; el resto es del equipo.` : '';
   }
-  if (engine.recording) $('clock').textContent = mmss((performance.now() - recT0) / 1000);
+  if (engine.recording) $('clock').textContent = mmss(Math.max(0, performance.now() - recT0) / 1000);
   if (engine.beat && !seeking) {
     const t = engine.beatTime;
     $('seek').value = t / engine.beat.duration;
@@ -496,28 +520,114 @@ setInterval(() => {
 
 /* ---------------- Base ---------------- */
 let seeking = false;
+let beatJob = 0;   // descarta resultados viejos si se elige otra base mientras tanto
+let beatSig = '';  // con qué tonalidad y tempo está hecha la base incluida
+let fileBeat = null; // { name, info } de la base propia
+let renderTimer;
+
+/** Corre un trabajo de worker.js en otro hilo; si no se puede, en este. */
+function work(job, arg) {
+  return new Promise((res, rej) => {
+    const here = () => import('./worker.js').then((m) => res(m.JOBS[job](arg))).catch(rej);
+    try {
+      const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = ({ data }) => { w.terminate(); res(data); };
+      w.onerror = () => { w.terminate(); here(); };
+      w.postMessage({ job, arg });
+    } catch { here(); }
+  });
+}
+
+function paintBeat() {
+  const mine = !S.beatKind && fileBeat;
+  $('beatname').textContent = mine ? fileBeat.name : 'Cargar una base tuya';
+  $('beatinfo').textContent = mine ? fileBeat.info : 'MP3, WAV o M4A. Detecto la tonalidad y el tempo.';
+  $('beatctl').hidden = !engine.beat;
+  $('beatfile').hidden = !mine;
+  if (engine.beat) $('bdur').textContent = mmss(engine.beat.duration);
+  paintPlay();
+}
+
+const beatWant = () => (S.beatKind ? [S.beatKind, S.root, S.scale, S.bpm].join() : '');
+async function renderBuiltin() {
+  const job = ++beatJob;
+  beatSig = beatWant();
+  const out = await work('render', { kind: S.beatKind, root: S.root, scale: S.scale, bpm: S.bpm, sr: engine.ctx?.sampleRate || 48000 });
+  if (job !== beatJob) return false;
+  await engine.setBeat(engine.toBuffer(out), true);
+  paintBeat();
+  return true;
+}
+/** La base incluida tarda un momento en armarse: quien la necesite, que la espere. */
+let rendering = null;
+function render() {
+  const p = (rendering = renderBuiltin().catch(() => false).finally(() => { if (rendering === p) { rendering = null; paintPlay(); } }));
+  paintPlay();
+  return p;
+}
+async function pickBuiltin(kind) {
+  if (S.beatKind === kind) { // otro toque la saca, y vuelve la tuya si había
+    S.beatKind = '';
+    beatSig = '';
+    refresh();
+    return restoreFile();
+  }
+  const ready = engine.ensure().catch(() => {}); // dentro del toque, para que el navegador deje sonar
+  const had = !S.beatKind && fileBeat?.name;
+  engine.setBeat(null);
+  S.beatKind = kind;
+  S.bpm = BEATS[kind].bpm;
+  beatSig = beatWant();
+  refresh();
+  if (!(await render())) return;
+  await ready;
+  await engine.playBeat(0);
+  paintPlay();
+  if (had) toast(`${had} sigue guardada.`, 6000, { label: 'Volver a usarla', run: () => pickBuiltin(S.beatKind) });
+}
+for (const [id, b] of Object.entries(BEATS)) {
+  const c = el('button', { type: 'button', textContent: b.name });
+  c.onclick = () => pickBuiltin(id);
+  painters.push(() => c.setAttribute('aria-pressed', S.beatKind === id));
+  $('beats').append(c);
+}
+painters.push(() => {
+  engine.setLoop(S.loop || !!S.beatKind);
+  if (beatWant() === beatSig || !S.beatKind) return;
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(() => { if (S.beatKind && beatWant() !== beatSig) render(); }, engine.beat ? 200 : 0);
+});
+
 async function loadBeat(file) {
   if (!file) return;
-  $('beatname').textContent = file.name.replace(/\.[^.]+$/, '');
-  $('beatinfo').textContent = 'Abriendo…';
-  let buf;
-  try { buf = await engine.decode(await file.arrayBuffer()); }
-  catch {
+  const job = ++beatJob;
+  S.beatKind = beatSig = '';
+  refresh();
+  engine.setBeat(null);
+  fileBeat = { name: file.name.replace(/\.[^.]+$/, ''), info: 'Abriendo…' };
+  paintBeat();
+  let buf, bytes;
+  try {
+    bytes = await file.arrayBuffer();
+    buf = await engine.decode(bytes.slice(0));
+  } catch {
+    if (job !== beatJob) return;
+    fileBeat = null;
+    paintBeat();
     $('beatinfo').textContent = 'No pude abrir ese archivo. Probá con un MP3 o un WAV.';
     return;
   }
+  if (job !== beatJob) return;
   engine.setBeat(buf);
-  $('beatctl').hidden = false;
-  $('play').disabled = false;
-  $('bdur').textContent = mmss(buf.duration);
-  paintPlay();
-  $('beatinfo').textContent = 'Buscando tonalidad y tempo…';
+  fileBeat.info = 'Buscando tonalidad y tempo…';
+  paintBeat();
   const mono = new Float32Array(buf.length);
   for (let c = 0; c < buf.numberOfChannels; c++) {
     const d = buf.getChannelData(c);
     for (let i = 0; i < mono.length; i++) mono[i] += d[i] / buf.numberOfChannels;
   }
-  const { key, bpm } = await analyze(mono, buf.sampleRate);
+  const { key, bpm } = await work('analyze', { mono, sr: buf.sampleRate }).catch(() => ({}));
+  if (job !== beatJob) return;
   const parts = [];
   if (key) {
     S.root = key.root; S.scale = key.scale; S.custom = null;
@@ -527,19 +637,32 @@ async function loadBeat(file) {
   refresh();
   let msg = parts.length ? `Detecté ${parts.join(' y ')}.` : 'No pude detectar la tonalidad; elegila arriba.';
   if (key && !key.sure) msg += ` También puede ser ${NOTES[key.alt.root]} ${SCALES[key.alt.scale].name}: probá cuál suena mejor.`;
-  $('beatinfo').textContent = msg;
+  fileBeat.info = msg;
+  paintBeat();
+  kvSet('beat', { ...fileBeat, bytes }).catch(() => {}); // si no entra, sólo se pierde al recargar
 }
-function analyze(mono, sr) {
-  return new Promise((res) => {
-    const fallback = () => import('./analysis.js').then((m) => res(m.analyzeBeat(mono, sr)));
-    try {
-      const w = new Worker(new URL('./analysis-worker.js', import.meta.url), { type: 'module' });
-      w.onmessage = ({ data }) => { w.terminate(); res(data); };
-      w.onerror = () => { w.terminate(); fallback(); };
-      w.postMessage({ mono, sr });
-    } catch { fallback(); }
-  });
+/** Vuelve a abrir la base propia que quedó guardada en el dispositivo. */
+async function restoreFile() {
+  const job = ++beatJob;
+  engine.setBeat(null);
+  paintBeat();
+  try {
+    const old = await kvGet('beat');
+    if (!old || job !== beatJob) return;
+    const buf = await engine.decode(old.bytes);
+    if (job !== beatJob) return;
+    fileBeat = { name: old.name, info: old.info };
+    engine.setBeat(buf);
+    paintBeat();
+  } catch { /* se carga de nuevo a mano */ }
 }
+$('nobeat').onclick = () => {
+  beatJob++;
+  fileBeat = null;
+  engine.setBeat(null);
+  paintBeat();
+  kvSet('beat').catch(() => {});
+};
 $('file').onchange = (e) => { loadBeat(e.target.files[0]); e.target.value = ''; };
 addEventListener('dragover', (e) => { e.preventDefault(); $('drop').classList.add('over'); });
 addEventListener('dragleave', () => $('drop').classList.remove('over'));
@@ -547,11 +670,19 @@ addEventListener('drop', (e) => { e.preventDefault(); $('drop').classList.remove
 
 function paintPlay() {
   $('play').setAttribute('aria-pressed', engine.beatPlaying);
+  $('play').querySelector('span').textContent = rendering && !engine.beat ? 'Armando' : 'Base';
   $('play').querySelector('use').setAttribute('href', engine.beatPlaying ? '#i-pause' : '#i-play');
 }
 $('play').onclick = async () => {
+  if (rendering) await rendering;
+  if (!engine.beat) {
+    S.tab = 'beat';
+    paintTabs();
+    $('beats').firstElementChild.focus();
+    return toast('Elegí una base incluida o cargá la tuya.');
+  }
   if (engine.beatPlaying) engine.pauseBeat();
-  else { apply(); await engine.playBeat(undefined, S.loop); }
+  else { player.pause(); apply(); await engine.playBeat(); }
   paintPlay();
 };
 engine.addEventListener('beatend', paintPlay);
@@ -576,54 +707,92 @@ $('tap').onclick = () => {
 };
 
 /* ---------------- Grabación ---------------- */
-let builder = null, recT0 = 0, takes = [];
+let builder = null, backup = null, recMeta = null, recT0 = 0, counting = false, unlock = null, takes = [];
+function paintRec() {
+  const on = engine.recording || counting;
+  $('rec').setAttribute('aria-pressed', on);
+  $('rec').setAttribute('aria-label', counting ? 'Cancelar la cuenta' : on ? 'Terminar la grabación' : 'Grabar');
+  $('clock').classList.toggle('on', engine.recording);
+}
 async function startRec() {
   if (!engine.live && !(await start('mic'))) return;
-  if (S.autoBeat && engine.beat && !engine.beatPlaying) { await engine.playBeat(0, S.loop); paintPlay(); }
+  if (engine.recording || counting) return;
   $('player').pause();
+  if (rendering && S.autoBeat) await rendering;
+  const lead = S.autoBeat && engine.beat && !engine.beatPlaying;
+  let at = 0;
+  if (lead && S.countIn) {
+    counting = true;
+    paintRec();
+    at = await engine.countIn(S.bpm, (k) => { $('count').textContent = k; });
+    $('count').textContent = '';
+    counting = false;
+    if (at == null || !engine.live) return paintRec();
+  }
+  if (lead) { engine.playBeat(0, at); paintPlay(); }
+  const n = Math.max(0, ...takes.map((t) => +(t.name.match(/^Toma (\d+)/)?.[1] || 0))) + 1;
+  recMeta = {
+    id: Date.now(), name: `Toma ${n}`, sampleRate: engine.ctx.sampleRate, style: current().name,
+    syncMs: S.syncAuto ? Math.round(engine.latency().total) : S.sync,
+  };
   builder = new TakeBuilder();
-  recT0 = performance.now();
-  engine.startRec();
-  $('rec').setAttribute('aria-pressed', true);
-  $('rec').setAttribute('aria-label', 'Terminar la grabación');
-  $('clock').classList.add('on');
+  backup = new Backup(recMeta);
+  // Mientras dure, otra pestaña no puede tomar esta copia por una grabación abandonada.
+  try { navigator.locks?.request('falsete-rec', () => new Promise((r) => { unlock = r; })).catch(() => {}); } catch { /* opcional */ }
+  recT0 = performance.now() + (at ? (at - engine.ctx.currentTime) * 1000 : 0);
+  engine.startRec(at);
+  paintRec();
 }
 function stopRec() {
   if (!engine.recording) return;
   engine.stopRec();
   if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); }
-  $('rec').setAttribute('aria-pressed', false);
-  $('rec').setAttribute('aria-label', 'Grabar');
-  $('clock').classList.remove('on');
+  paintRec();
 }
-$('rec').onclick = () => (engine.recording ? stopRec() : startRec());
+$('rec').onclick = () => (counting ? engine.cancelCount?.() : engine.recording ? stopRec() : startRec());
 
+/** Con la toma ya en disco no hace falta tenerla también en memoria. */
+const light = ({ voice, beat, ...meta }) => meta;
 engine.addEventListener('chunk', async ({ detail }) => {
   if (!builder) return;
-  if (!detail.done) return builder.push(detail);
-  const b = builder;
-  builder = null;
-  const sampleRate = engine.ctx.sampleRate;
-  if (b.frames < sampleRate * 0.3) return;
+  if (!detail.done) { builder.push(detail); backup.push(detail); return; }
+  const b = builder, bk = backup;
+  builder = backup = null;
+  if (b.frames < recMeta.sampleRate * 0.3) { await bk.clear(); return unlock?.(); }
   const { voice, beat, frames } = b.finish();
-  const n = Math.max(0, ...takes.map((t) => +(t.name.match(/^Toma (\d+)$/)?.[1] || 0))) + 1;
-  const take = {
-    id: Date.now(), name: `Toma ${n}`, dur: frames / sampleRate, sampleRate, voice, beat,
-    syncMs: S.syncAuto ? Math.round(engine.latency().total) : S.sync, style: current().name,
-  };
+  const take = { ...recMeta, dur: frames / recMeta.sampleRate, voice, beat, hasBeat: !!beat };
   takes.unshift(take);
   paintTakes();
   try {
     await saveTake(take);
-    toast(`${take.name} guardada. Escuchala en Tomas.`);
+    const i = takes.indexOf(take);
+    if (i >= 0) { takes[i] = light(take); paintTakes(); }
+    await bk.clear();
+    toast(`${take.name} guardada.`, 5000, S.tab === 'takes' || innerWidth >= 900 ? null
+      : { label: 'Escuchar', run: () => { S.tab = 'takes'; paintTabs(); $('takes').querySelector('.pp')?.click(); } });
   } catch {
     toast(`${take.name} quedó sólo en memoria: no hay espacio para guardarla. Descargala antes de cerrar.`, 9000);
   }
+  unlock?.();
 });
+
+/** Si la página se cerró grabando, rescata lo que se llegó a grabar. */
+async function rescue() {
+  const t = await recoverTake();
+  if (t && t.dur > 1) {
+    t.name += ' (recuperada)';
+    await saveTake(t);
+    takes.unshift(light(t));
+    paintTakes();
+    toast(`Recuperé ${mmss(t.dur)} de una grabación que se había cortado. Está en Tomas.`, 9000);
+  }
+  await clearBackup();
+}
 
 /* ---------------- Tomas ---------------- */
 const player = $('player');
 let playing = null;
+const openMix = new Set();
 const fileName = (t, tail, ext) => `${t.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'toma'}${tail}.${ext}`;
 
 async function deliver(name, blob) {
@@ -637,7 +806,11 @@ async function deliver(name, blob) {
   const file = new File([blob], name, { type: blob.type });
   if (coarse && navigator.canShare?.({ files: [file] })) {
     try { return void (await navigator.share({ files: [file] })); }
-    catch (e) { if (e.name === 'AbortError') return; }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      // Exportar tardó y el navegador ya no cuenta el toque: hace falta otro.
+      if (e.name === 'NotAllowedError') return toast(`${name} está listo.`, 20000, { label: 'Compartir', run: () => navigator.share({ files: [file] }).catch(() => {}) });
+    }
   }
   const a = el('a', { href: URL.createObjectURL(blob), download: name });
   a.click();
@@ -661,38 +834,59 @@ function paintTakes() {
     };
     icon();
     li.icon = icon;
-    const load = (at = 0) => {
+    const load = async (at = 0) => {
       stopPlayer();
-      player.src = URL.createObjectURL(encodeWav(mixTake(t), t.sampleRate));
-      player.currentTime = at;
       playing = t.id;
+      const pcm = mixTake(await withAudio(t));
+      if (playing !== t.id) return false; // eligieron otra mientras cargaba
+      player.src = URL.createObjectURL(encodeWav(pcm, t.sampleRate));
+      player.currentTime = at;
+      return true;
     };
-    pp.onclick = () => {
-      if (playing !== t.id) load();
-      if (player.paused) player.play().catch(() => toast('El navegador no dejó reproducir la toma.')); else player.pause();
+    const play = () => {
+      if (engine.beatPlaying && !engine.recording) { engine.pauseBeat(); paintPlay(); }
+      return player.play().catch((e) => { if (e.name === 'NotAllowedError') toast('Ya está cargada: tocá otra vez para escucharla.'); });
+    };
+    const fail = () => { playing = null; toast('No pude leer el audio de esta toma.'); };
+    pp.onclick = async () => {
+      if (engine.recording) return toast('Terminá la grabación para escuchar una toma.');
+      if (playing === t.id && player.src) return player.paused ? play() : player.pause();
+      try { if (await load()) await play(); } catch { fail(); }
     };
     const name = el('input', { className: 'name', value: t.name, maxLength: 40, ariaLabel: 'Nombre de la toma' });
-    name.onchange = () => { t.name = name.value.trim() || t.name; name.value = t.name; saveTake(t).catch(() => {}); };
+    name.onchange = () => { t.name = name.value.trim() || t.name; name.value = t.name; pp.ariaLabel = `Escuchar ${t.name}`; saveTake(t).catch(() => {}); };
     const pos = el('input', { type: 'range', min: 0, max: 1, step: 0.001, value: 0, ariaLabel: 'Posición' });
     pos.oninput = () => {
-      const at = pos.value * t.dur;
-      if (playing !== t.id) load(at); else player.currentTime = at;
+      if (playing === t.id && player.src) player.currentTime = pos.value * t.dur;
       paintRange(pos);
     };
+    pos.onchange = () => { if (playing !== t.id) load(pos.value * t.dur).catch(fail); };
     li.pos = pos;
     li.take = t;
     li.append(el('header', {}, pp, name, el('time', { textContent: mmss(t.dur) })), pos);
 
-    if (t.beat) {
-      const out = el('output', { textContent: `${t.syncMs} ms` });
-      const sync = el('input', { type: 'range', min: 0, max: 400, step: 1, value: t.syncMs });
-      sync.oninput = () => { t.syncMs = +sync.value; out.textContent = `${t.syncMs} ms`; paintRange(sync); };
-      sync.onchange = () => {
-        saveTake(t).catch(() => {});
-        if (playing === t.id) { const at = player.currentTime, run = !player.paused; load(at); if (run) player.play().catch(() => {}); }
+    if (t.hasBeat) {
+      const box = el('div');
+      const knob = (label, key, max, fmt, scale = 1) => {
+        const v0 = Math.round((t[key] ?? 1) * scale);
+        const out = el('output', { textContent: fmt(v0) });
+        const input = el('input', { type: 'range', min: 0, max, step: 1, value: v0 });
+        input.oninput = () => { t[key] = input.value / scale; out.textContent = fmt(+input.value); paintRange(input); };
+        input.onchange = async () => {
+          saveTake(t).catch(() => {});
+          if (playing !== t.id || !player.src) return;
+          const at = player.currentTime, run = !player.paused;
+          try { if (await load(at) && run) await play(); } catch { fail(); }
+        };
+        paintRange(input);
+        box.append(el('label', { className: 'sl' }, el('span', { textContent: label }), out, input));
       };
-      li.append(el('label', { className: 'sl' }, el('span', { textContent: 'Adelantar la voz' }), out, sync));
-      paintRange(sync);
+      knob('Voz', 'voiceVol', 200, (v) => `${v}%`, 100);
+      knob('Base', 'beatVol', 200, (v) => `${v}%`, 100);
+      knob('Adelantar la voz', 'syncMs', 400, (v) => `${v} ms`);
+      const mix = el('details', { open: openMix.has(t.id) }, el('summary', { textContent: 'Mezcla' }), box);
+      mix.ontoggle = () => (mix.open ? openMix.add(t.id) : openMix.delete(t.id));
+      li.append(mix);
     }
 
     const acts = el('div', { className: 'acts' });
@@ -707,22 +901,19 @@ function paintTakes() {
       };
       acts.append(b);
     };
-    action('MP3', async (prog) => deliver(fileName(t, '', 'mp3'), await encodeMp3(mixTake(t), t.sampleRate, prog)));
+    action('MP3', async (prog) => deliver(fileName(t, '', 'mp3'), await encodeMp3(mixTake(await withAudio(t)), t.sampleRate, prog)));
     // Dentro de Claude sólo se permiten ciertos formatos, y WAV no es uno.
-    if (!inClaude) action('WAV', () => deliver(fileName(t, '', 'wav'), encodeWav(mixTake(t), t.sampleRate)));
-    if (t.beat) action('Sólo voz', async (prog) => deliver(fileName(t, ' (voz)', 'mp3'), await encodeMp3(mixTake(t, { voiceOnly: true }), t.sampleRate, prog)));
+    if (!inClaude) action('WAV', async () => deliver(fileName(t, '', 'wav'), encodeWav(mixTake(await withAudio(t)), t.sampleRate)));
+    if (t.hasBeat) action('Sólo voz', async (prog) => deliver(fileName(t, ' (voz)', 'mp3'), await encodeMp3(mixTake(await withAudio(t), { voiceOnly: true }), t.sampleRate, prog)));
     const del = el('button', { type: 'button', className: 'del', textContent: 'Borrar' });
-    del.onclick = async () => {
-      if (!del.classList.contains('sure')) {
-        del.classList.add('sure');
-        del.textContent = '¿Borrar?';
-        setTimeout(() => { del.classList.remove('sure'); del.textContent = 'Borrar'; }, 3000);
-        return;
-      }
+    del.onclick = () => {
       if (playing === t.id) stopPlayer();
-      takes = takes.filter((x) => x !== t);
+      const i = takes.indexOf(t);
+      takes.splice(i, 1);
       paintTakes();
-      await deleteTake(t.id).catch(() => {});
+      // Se borra del disco recién cuando vence el aviso.
+      toast(`Borré ${t.name}.`, 7000, { label: 'Deshacer', run: () => { takes.splice(i, 0, t); paintTakes(); } },
+        () => deleteTake(t.id).catch(() => {}));
     };
     acts.append(del);
     li.append(acts);
@@ -748,9 +939,17 @@ paintPresets();
 paintTabs();
 paintPads();
 refresh();
-engine.setLoop(S.loop);
+paintBeat();
 paintTakes();
-loadTakes().then((t) => { takes = t; paintTakes(); }).catch(() => {});
+if (!S.beatKind) restoreFile();
+loadTakes().then((t) => {
+  takes = [...takes, ...t.filter((x) => !takes.some((y) => y.id === x.id))];
+  paintTakes();
+  // Si otra pestaña está grabando, la copia de resguardo es de ella.
+  return navigator.locks ? navigator.locks.request('falsete-rec', { ifAvailable: true }, (free) => free && rescue()) : rescue();
+}).catch((e) => {
+  if (e?.message === 'blocked') toast('Hay otra pestaña de Falsete abierta con la versión anterior. Cerrala y recargá esta para ver tus tomas.', 12000);
+});
 $('presets').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 
 if ('serviceWorker' in navigator && !inClaude && location.protocol.startsWith('http')) {

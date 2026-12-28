@@ -327,10 +327,63 @@ export class LiveEngine extends EventTarget {
     return new OfflineAudioContext(2, 1, sr).decodeAudioData(arrayBuffer);
   }
 
-  setBeat(buffer) {
+  /** `keep`: cambia la base en el mismo punto del compás, sin frenar. */
+  async setBeat(buffer, keep = false) {
+    const was = keep && this.beatPlaying;
+    const at = keep && this.beat && buffer ? (this.beatTime / this.beat.duration) * buffer.duration : 0;
     this.pauseBeat();
     this.beat = buffer;
-    this.beatPos = 0;
+    this.beatPos = at;
+    if (was) await this.playBeat(at);
+  }
+
+  /** Pasa { L, R, sr } a un AudioBuffer sin necesitar el contexto. */
+  toBuffer({ L, R, sr }) {
+    const b = new AudioBuffer({ length: L.length, numberOfChannels: 2, sampleRate: sr });
+    b.copyToChannel(L, 0);
+    b.copyToChannel(R, 1);
+    return b;
+  }
+
+  /**
+   * Cuatro golpes al oído (no quedan grabados). `onTick` recibe 4, 3, 2, 1.
+   * Devuelve el instante exacto del tiempo siguiente, o null si se canceló.
+   */
+  async countIn(bpm, onTick) {
+    await this.ensure();
+    const { ctx } = this;
+    const t0 = ctx.currentTime + 0.12, beat = 60 / bpm;
+    const out = ctx.createGain();
+    out.connect(this.n.master);
+    for (let i = 0; i < 4; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), t = t0 + i * beat;
+      o.frequency.value = i ? 1000 : 1500;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.5, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + 0.08);
+    }
+    let stop;
+    const cancelled = new Promise((r) => { stop = () => r(null); });
+    this.cancelCount = stop;
+    let last = 0;
+    const timer = setInterval(() => {
+      const k = Math.floor((ctx.currentTime - t0) / beat);
+      if (k >= 0 && k < 4 && 4 - k !== last) onTick(last = 4 - k);
+    }, 20);
+    // Avisa 60 ms antes, para llegar a programar la base y el grabador en punto.
+    const end = new Promise((r) => {
+      const wait = () => (t0 + 4 * beat - ctx.currentTime > 0.06 ? setTimeout(wait, 10) : r(t0 + 4 * beat));
+      wait();
+    });
+    const at = await Promise.race([end, cancelled]);
+    clearInterval(timer);
+    this.cancelCount = null;
+    if (at == null) out.disconnect();
+    else setTimeout(() => out.disconnect(), 200);
+    return at;
   }
 
   get beatPlaying() { return !!this.beatNode; }
@@ -338,18 +391,18 @@ export class LiveEngine extends EventTarget {
   get beatTime() {
     if (!this.beat) return 0;
     if (!this.beatNode) return this.beatPos;
-    const t = this.beatPos + (this.ctx.currentTime - this.beatT0);
+    const t = this.beatPos + Math.max(0, this.ctx.currentTime - this.beatT0);
     return this.beatNode.loop ? t % this.beat.duration : Math.min(t, this.beat.duration);
   }
 
-  async playBeat(from = this.beatPos, loop = this.loop) {
+  async playBeat(from = this.beatPos, when = 0) {
     if (!this.beat) return;
     await this.ensure();
     this.pauseBeat();
     if (from >= this.beat.duration - 0.05) from = 0;
     const s = this.ctx.createBufferSource();
     s.buffer = this.beat;
-    s.loop = !!loop;
+    s.loop = !!this.loop;
     s.connect(this.n.beatGain);
     s.onended = () => {
       if (this.beatNode !== s) return;
@@ -357,9 +410,9 @@ export class LiveEngine extends EventTarget {
       this.beatPos = 0;
       this.#emit('beatend');
     };
-    this.beatT0 = this.ctx.currentTime;
+    this.beatT0 = Math.max(when, this.ctx.currentTime);
     this.beatPos = from;
-    s.start(0, from);
+    s.start(when, from);
     this.beatNode = s;
   }
 
@@ -384,6 +437,7 @@ export class LiveEngine extends EventTarget {
   }
 
   /* ---- Grabación ---- */
-  startRec() { this.recording = true; this.n.rec.port.postMessage('start'); }
+  /** `at`: instante del contexto en el que arranca (0 = ya). */
+  startRec(at = 0) { this.recording = true; this.n.rec.port.postMessage({ start: at }); }
   stopRec() { this.recording = false; this.n.rec.port.postMessage('stop'); }
 }
