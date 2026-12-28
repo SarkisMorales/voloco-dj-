@@ -1,0 +1,12 @@
+{
+  "name": "falsete",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autotune y efectos de voz en vivo, en el navegador",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

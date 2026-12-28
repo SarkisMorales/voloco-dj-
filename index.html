@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Falsete en vivo</title>
+<meta name="claude:search" content="App para cantar en vivo con autotune y efectos de voz en tiempo real. Se elige tonalidad y estilo, se canta por el micrófono con auriculares y se ve la nota cantada contra la nota afinada. Tiene armonías, vocoder, eco, reverb, botones de efectos para apretar en vivo, base musical con detección de tonalidad y BPM, y grabación de tomas. Parecida a Voloco o a un pedal de voz. Colores de cartel de bailanta sobre fondo borravino.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Cantá en vivo con autotune, armonías y efectos, directo en el navegador.">
+<meta name="theme-color" content="#240811">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chango&family=Figtree:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<svg hidden aria-hidden="true">
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="8.5" y="2.5" width="7" height="12" rx="3.5"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7"/></symbol>
+  <symbol id="i-ear" viewBox="0 0 24 24"><path d="M4 17v-4a8 8 0 0 1 16 0v4"/><rect x="2.8" y="14" width="4.4" height="7" rx="2"/><rect x="16.8" y="14" width="4.4" height="7" rx="2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" class="f"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" class="f"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.3"/><circle cx="9" cy="17" r="2.3"/></symbol>
+</svg>
+
+<div id="app">
+  <header>
+    <h1>Falsete</h1>
+    <div class="key" role="group" aria-label="Tonalidad">
+      <select id="root" aria-label="Nota de la tonalidad"></select>
+      <select id="scale" aria-label="Escala"></select>
+    </div>
+    <button id="settings" class="icon" aria-label="Ajustes de sonido"><svg><use href="#i-gear"/></svg></button>
+  </header>
+
+  <section id="stage" aria-label="Afinación en vivo">
+    <canvas id="ribbon" aria-hidden="true"></canvas>
+    <div class="now" aria-hidden="true"><b id="note"></b><span id="cents"></span></div>
+    <p id="lat"></p>
+    <div id="intro">
+      <h2>Cantá, que yo te afino</h2>
+      <p>Ponete auriculares con cable. Si suena por el parlante, el micrófono lo vuelve a tomar y acopla.</p>
+      <div>
+        <button id="go" class="big"><svg><use href="#i-mic"/></svg>Cantar</button>
+        <button id="demo" class="alt">Probar con una voz de muestra</button>
+      </div>
+    </div>
+    <div id="level" aria-hidden="true"><i></i></div>
+  </section>
+
+  <div id="presets" class="scroll" role="group" aria-label="Estilos de voz"></div>
+
+  <main>
+    <section class="panel" data-tab="live" aria-label="En vivo">
+      <h3>En vivo</h3>
+      <div id="pads"></div>
+      <div class="row">
+        <label class="check"><input type="checkbox" id="latch"><span>Dejar fijos</span></label>
+        <p class="hint" id="padhint">Mantené apretado mientras cantás.</p>
+      </div>
+    </section>
+
+    <section class="panel" data-tab="voice" aria-label="Voz">
+      <h3>Voz</h3>
+      <label class="check"><input type="checkbox" id="tune"><span>Autotune</span></label>
+      <div id="s-tune"></div>
+      <div class="field"><span>Notas permitidas</span><div id="piano"></div></div>
+      <div id="s-shape"></div>
+      <div class="field"><span>Armonías (hasta 3)</span><div id="harm" class="chips"></div></div>
+      <div id="s-harm"></div>
+      <div id="s-voc"></div>
+      <div class="field"><span>El vocoder toca</span><div id="chord" class="seg"></div></div>
+    </section>
+
+    <section class="panel" data-tab="fx" aria-label="Efectos">
+      <h3>Efectos</h3>
+      <div id="s-tone"></div>
+      <div id="s-delay"></div>
+      <div class="field"><span>Tiempo del eco</span><div id="div" class="seg"></div></div>
+      <div id="s-rev"></div>
+    </section>
+
+    <section class="panel" data-tab="beat" aria-label="Base">
+      <h3>Base</h3>
+      <label id="drop"><input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac"><b id="beatname">Cargar una base</b><span id="beatinfo">MP3, WAV o M4A. Detecto la tonalidad y el tempo.</span></label>
+      <div id="beatctl" hidden>
+        <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Posición de la base">
+        <div class="row"><span id="btime">0:00</span><label class="check"><input type="checkbox" id="loop"><span>Repetir</span></label><span id="bdur">0:00</span></div>
+        <label class="check"><input type="checkbox" id="auto"><span>Arrancarla al grabar</span></label>
+      </div>
+      <div id="s-beat"></div>
+      <div class="field"><label for="bpm">Tempo (sincroniza el eco)</label>
+        <div class="row tempo"><input type="number" id="bpm" min="40" max="240" step="0.5" inputmode="decimal"><span>BPM</span><button id="half">÷2</button><button id="dbl">×2</button><button id="tap">Marcar</button></div>
+      </div>
+    </section>
+
+    <section class="panel" data-tab="takes" aria-label="Tomas">
+      <h3>Tomas</h3>
+      <ul id="takes"></ul>
+      <p id="notakes" class="hint">Todavía no grabaste nada. Apretá el botón rojo y la toma aparece acá, guardada en este dispositivo.</p>
+    </section>
+  </main>
+
+  <nav id="tabs" role="group" aria-label="Secciones"></nav>
+
+  <footer>
+    <button id="mic" aria-pressed="false"><svg><use href="#i-mic"/></svg><span>Micrófono</span></button>
+    <button id="mon" aria-pressed="true"><svg><use href="#i-ear"/></svg><span>Oírme</span></button>
+    <button id="rec" aria-pressed="false" aria-label="Grabar"><i></i></button>
+    <button id="play" aria-pressed="false" disabled><svg><use href="#i-play"/></svg><span>Base</span></button>
+    <output id="clock">0:00</output>
+  </footer>
+</div>
+
+<dialog id="dlg" aria-labelledby="dlgt">
+  <form method="dialog">
+    <h2 id="dlgt">Ajustes de sonido</h2>
+    <label class="field"><span>Entrada</span><select id="device"><option value="">Micrófono predeterminado</option></select></label>
+    <div id="s-input"></div>
+    <div id="meter" aria-hidden="true"><i></i><b></b></div>
+    <p class="hint">La raya marca la compuerta: lo que suena por debajo se silencia. Subila si hay ruido de fondo.</p>
+    <div id="s-mon"></div>
+    <label class="check"><input type="checkbox" id="syncauto"><span>Calcular la sincronía de las tomas</span></label>
+    <div id="s-sync"></div>
+    <p class="hint" id="latinfo"></p>
+    <button class="big" value="ok">Listo</button>
+  </form>
+</dialog>
+
+<dialog id="dlgsave" aria-labelledby="dlgs">
+  <form method="dialog">
+    <h2 id="dlgs">Guardar estilo</h2>
+    <label class="field"><span>Nombre</span><input id="pname" maxlength="18" autocomplete="off"></label>
+    <div class="row"><button class="big" value="ok">Guardar</button><button class="alt" value="">Cancelar</button></div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+<audio id="player" hidden></audio>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
