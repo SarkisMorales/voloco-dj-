@@ -25,7 +25,7 @@ const DEFAULTS = {
   preset: 'trap', voice: clone(PRESETS[0].voice), fx: clone(PRESETS[0].fx), mine: [],
   inputGain: 1, gateDb: -52, monitor: true, monitorVol: 0.9, device: '',
   beatVol: 0.7, bpm: 90, loop: false, autoBeat: true, beatKind: '', countIn: true,
-  syncAuto: true, sync: 60, latch: false, tab: 'live',
+  syncAuto: true, sync: 60, latch: false, tab: 'live', lyrics: '',
 };
 const S = clone(DEFAULTS);
 try {
@@ -358,7 +358,7 @@ for (const p of PADS) {
   b.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') pad(p.id, false); });
   $('pads').append(b);
 }
-const typing = (e) => e.target.closest?.('input:not([type=range]):not([type=checkbox]),select,dialog') || e.ctrlKey || e.metaKey || e.altKey;
+const typing = (e) => e.target.closest?.('input:not([type=range]):not([type=checkbox]),textarea,select,dialog') || e.ctrlKey || e.metaKey || e.altKey;
 addEventListener('keydown', (e) => {
   if (e.repeat || typing(e)) return;
   const n = +e.key;
@@ -374,7 +374,7 @@ addEventListener('keyup', (e) => {
 addEventListener('blur', () => { if (!S.latch && held.size) { held.clear(); paintPads(); apply(); } });
 
 /* ---------------- Pestañas ---------------- */
-for (const [id, name] of [['live', 'En vivo'], ['voice', 'Voz'], ['fx', 'Efectos'], ['beat', 'Base'], ['takes', 'Tomas']]) {
+for (const [id, name] of [['live', 'En vivo'], ['voice', 'Voz'], ['fx', 'Efectos'], ['beat', 'Base'], ['lyrics', 'Letra'], ['takes', 'Tomas']]) {
   const b = el('button', { type: 'button', textContent: name });
   b.onclick = () => { S.tab = id; paintTabs(); persist(); };
   b.dataset.id = id;
@@ -384,6 +384,9 @@ function paintTabs() {
   for (const p of document.querySelectorAll('.panel')) p.classList.toggle('on', p.dataset.tab === S.tab);
   for (const b of $('tabs').children) b.setAttribute('aria-pressed', b.dataset.id === S.tab);
 }
+
+$('lyrics').value = S.lyrics;
+$('lyrics').oninput = (e) => { S.lyrics = e.target.value; persist(); };
 
 /* ---------------- Encendido ---------------- */
 const MIC_ERRORS = {
