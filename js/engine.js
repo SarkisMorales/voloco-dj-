@@ -91,9 +91,7 @@ export class LiveEngine extends EventTarget {
   }
 
   async #boot() {
-    if (navigator.audioSession) {
-      try { navigator.audioSession.type = 'play-and-record'; } catch { /* sólo iOS */ }
-    }
+    this.session('play-and-record');
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx || !window.AudioWorkletNode) throw new Error('unsupported');
     const ctx = new Ctx({ latencyHint: 'interactive' });
@@ -184,11 +182,13 @@ export class LiveEngine extends EventTarget {
     // Salidas
     n.monitor = gain(1);
     n.beatGain = gain(0.8);
+    n.back = gain(0.8); // lo ya grabado, cuando se suma un canal: se oye pero no se vuelve a grabar
     n.master = gain(0.5); // la curva del tope abarca de -2 a 2
     n.ceiling = ctx.createWaveShaper();
     n.ceiling.curve = ceilingCurve();
     n.bus.connect(n.monitor).connect(n.master);
     n.beatGain.connect(n.master);
+    n.back.connect(n.master);
     n.master.connect(n.ceiling).connect(ctx.destination);
 
     n.rec = new AudioWorkletNode(ctx, 'take-recorder', { numberOfInputs: 2, numberOfOutputs: 1 });
@@ -200,10 +200,16 @@ export class LiveEngine extends EventTarget {
 
   #emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
 
+  /** iPhone: con 'play-and-record' todo suena a volumen de llamada; con 'playback', a volumen de música. */
+  session(type) {
+    try { if (navigator.audioSession) navigator.audioSession.type = type; } catch { /* sólo iOS */ }
+  }
+
   /** Micrófono crudo: sin cancelación de eco ni ganancia automática, que arruinan el canto. */
   async startMic(deviceId) {
     await this.ensure();
     if (!navigator.mediaDevices?.getUserMedia) throw new DOMException('no mic', 'NotFoundError');
+    this.session('play-and-record');
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
@@ -303,6 +309,7 @@ export class LiveEngine extends EventTarget {
 
     ramp(n.monitor.gain, s.monitor ? s.monitorVol : 0, ctx);
     ramp(n.beatGain.gain, s.beatVol, ctx);
+    ramp(n.back.gain, s.beatVol, ctx);
   }
 
   #swapRoom(size) {
@@ -434,6 +441,23 @@ export class LiveEngine extends EventTarget {
   setLoop(on) {
     this.loop = on;
     if (this.beatNode) this.beatNode.loop = on;
+  }
+
+  /** Hace sonar lo ya grabado desde el instante `at`; `onEnd` avisa si llegó al final. */
+  playBack(buffer, at, onEnd) {
+    this.stopBack();
+    const s = (this.backNode = this.ctx.createBufferSource());
+    s.buffer = buffer;
+    s.connect(this.n.back);
+    s.onended = () => { if (this.backNode === s) { this.stopBack(); onEnd(); } };
+    s.start(at);
+  }
+  stopBack() {
+    const s = this.backNode;
+    if (!s) return;
+    this.backNode = s.onended = null;
+    s.stop();
+    s.disconnect();
   }
 
   /* ---- Grabación ---- */

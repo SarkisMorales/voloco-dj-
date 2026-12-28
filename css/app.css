@@ -48,7 +48,7 @@ select{appearance:none;padding-right:26px;background:var(--panel) url("data:imag
 #presets button[aria-pressed=true]{box-shadow:0 0 0 3px var(--bg),0 0 0 6px var(--k)}
 #presets .add{background:var(--panel);color:var(--text);font:700 15px/1 Figtree,system-ui,sans-serif}
 
-main{overflow:hidden}
+main{overflow:hidden;position:relative}
 .panel{height:100%;overflow-y:auto;padding:6px 16px 20px;display:none;flex-direction:column;gap:14px;overscroll-behavior:contain}
 .panel.on{display:flex}
 .panel h3{display:none;font:400 20px/1 var(--disp)}
@@ -121,6 +121,14 @@ input[type=range]:disabled{opacity:.4}
 .take details[open] summary::before{transform:rotate(45deg)}
 .take details>div{display:grid;gap:10px;padding:4px 0 6px}
 
+.chan{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 8px}
+.chan .sl:only-child{grid-column:1/-1}
+.take .chan button{padding:0 10px;background:none;color:var(--soft);font-size:14px}
+.take .addch{width:100%;height:48px;background:none;box-shadow:inset 0 0 0 2px var(--c);color:var(--text)}
+.take .addch:disabled{box-shadow:none;color:var(--soft);cursor:default}
+.take .pp[aria-busy=true]{opacity:.5}
+#livebeat{height:48px;padding:0 16px;border-radius:12px;background:var(--line);font-weight:700;text-align:left;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 nav{display:flex;gap:2px;padding:0 10px;border-top:1px solid var(--line)}
 nav button{flex:1 1 auto;height:46px;background:none;font-weight:700;font-size:clamp(13px,3.75vw,15px);color:var(--soft);padding:0;border-top:3px solid transparent;margin-top:-1px}
 nav button[aria-pressed=true]{color:var(--text);border-color:var(--c)}
@@ -155,7 +163,7 @@ dialog .big{background:var(--c);color:var(--ink)}
 /* Celular acostado: la voz a la izquierda, los controles al lado y la botonera en columna. */
 @media(max-height:560px) and (min-width:560px){
   #app{grid-template:auto minmax(0,1fr) auto/minmax(0,1.05fr) minmax(0,1fr) 78px;grid-template-areas:'head tabs foot' 'stage main foot' 'styles main foot'}
-  header{grid-area:head;padding-block:6px}#stage{grid-area:stage}#presets{grid-area:styles}main{grid-area:main}
+  #app>header{grid-area:head;padding-block:6px}#stage{grid-area:stage}#presets{grid-area:styles}main{grid-area:main}
   nav{grid-area:tabs;border-top:0;border-bottom:1px solid var(--line);align-items:end}
   nav button{border-top:0;border-bottom:3px solid transparent;margin:0 0 -1px}
   .panel{padding-top:12px}
@@ -172,10 +180,11 @@ dialog .big{background:var(--c);color:var(--ink)}
   h1{font-size:28px}
   header,#presets{padding-inline:24px}
   .now{left:24px;bottom:24px}#lat{left:24px}#intro{padding-inline:24px;gap:14px}
-  main{display:grid;grid-template-columns:1.05fr 1.15fr 1fr 1.1fr;grid-template-rows:auto minmax(0,1fr);gap:12px;padding:4px 24px 16px;overflow-y:auto}
+  main{display:grid;grid-template-columns:1.05fr 1.15fr 1fr 1.1fr;grid-template-rows:auto 1fr;gap:12px;padding:4px 24px 16px;overflow-y:auto}
   .panel,.panel.on{display:flex;background:var(--panel);border-radius:18px;padding:18px;height:auto;overflow:visible}
   .panel h3{display:block}
   [data-tab=voice],[data-tab=fx]{grid-row:1/3}
+  #livebeat{display:none}
   [data-tab=live]{grid-area:1/1}[data-tab=takes]{grid-area:2/1}[data-tab=voice]{grid-area:1/2/3/3}[data-tab=fx]{grid-area:1/3/3/4}[data-tab=beat]{grid-area:1/4}[data-tab=lyrics]{grid-area:2/4}
   #lyrics{background:var(--bg)}
   #pads{grid-template-columns:repeat(2,minmax(0,1fr));flex:none;max-height:none;grid-auto-rows:60px}

@@ -18,10 +18,11 @@ Abrí `http://localhost:5173`, ponete auriculares **con cable** y tocá **Cantar
 - **12 estilos** listos (trap, hit, natural, perreo, coro, vocoder, demonio, ardilla, etc.) y los tuyos, que quedan guardados.
 - **8 pads en vivo** para tirar eco, repetir, meter coro o cambiar la voz mientras cantás. Se mantienen apretados o quedan fijos.
 - **Efectos**: tono y timbre por separado, armonías, doblaje, vocoder, compresor, saturación, eco sincronizado al tempo y reverb.
-- **Bases incluidas**: trap, reguetón, cumbia, balada o sólo pulso. Se arman en el momento, en la tonalidad y el tempo que elijas.
-- **Tu base**: cargás un MP3, WAV o M4A, detecta la tonalidad y el tempo, y queda guardada para la próxima.
+- **Beats incluidos**: trap, reguetón, cumbia, balada o sólo pulso. Se arman en el momento, en la tonalidad y el tempo que elijas.
+- **Tu beat**: cargás un MP3, WAV o M4A, detecta la tonalidad y el tempo, y queda guardado para la próxima. Cantás encima en tiempo real.
 - **Grabar**: cuenta cuatro antes de arrancar para que entres a tiempo (se puede apagar).
-- **Tomas**: voz y base se guardan por separado; ajustás el volumen de cada una y la sincronía después, y exportás MP3, WAV o sólo la voz. Si la página se cierra grabando, al volver se recupera lo que habías cantado.
+- **Canales**: sobre una toma podés grabar hasta 3 voces más, cada una con su estilo, su volumen y la opción de quitarla.
+- **Tomas**: voz y beat se guardan por separado y se nivelan solos, aunque el micrófono sea bajito; ajustás el volumen de cada una y la sincronía después, y exportás MP3, WAV o sólo la voz. Si la página se cierra grabando, al volver se recupera lo que habías cantado.
 - **Letra**: la pegás en su pestaña y la leés mientras cantás.
 
 ### Teclado
@@ -31,7 +32,7 @@ Abrí `http://localhost:5173`, ponete auriculares **con cable** y tocá **Cantar
 | `1` a `8` | Pads |
 | `R` | Grabar / parar |
 | `M` | Oírme sí / no |
-| `Espacio` | Base: play / pausa |
+| `Espacio` | Beat: play / pausa |
 
 ## Publicarla
 
@@ -39,6 +40,7 @@ Son archivos estáticos: subí la carpeta a cualquier hosting. Tiene que ser **H
 
 ## Límites que conviene saber
 
+- Con el micrófono abierto, muchos celulares bajan el volumen de todo. Por eso al escuchar una toma la app suelta el micrófono; grabar lo vuelve a prender.
 - **Los auriculares Bluetooth suman mucha demora** (típicamente entre 100 y 300 ms) y la app no puede evitarlo. Para cantar en vivo, cable.
 - El motor de voz agrega unos 10 ms. El resto de la demora depende del dispositivo y del navegador; la app muestra la estimación arriba a la izquierda.
 - Sin auriculares, el micrófono toma el parlante y acopla. Si se acopla, la app apaga "Oírme" sola; si vas a grabar así, apagalo vos antes.
@@ -53,7 +55,7 @@ js/app.js            Estado, controles, pads, base y tomas
 js/engine.js         Grafo de Web Audio: micrófono, efectos, monitor, grabación
 js/stage.js          Dibujo de la afinación en vivo
 js/presets.js        Estilos y pads (para agregar uno, se edita acá)
-js/beats.js          Bases incluidas (se sintetizan, no hay archivos de audio)
+js/beats.js          Beats incluidos (se sintetizan, no hay archivos de audio)
 js/analysis.js       Detección de tonalidad y tempo
 js/worker.js         Corre el análisis y las bases en otro hilo
 js/takes.js          Tomas: almacenamiento, mezcla y exportación

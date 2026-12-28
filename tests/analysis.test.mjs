@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { analyzeBeat } from '../js/analysis.js';
-import { encodeWav, mixTake } from '../js/takes.js';
+import { encodeWav, loudness, mixTake } from '../js/takes.js';
 
 const SR = 44100;
 
@@ -46,21 +46,58 @@ test('el silencio no inventa tonalidad ni tempo', () => {
   assert.equal(r.bpm, null);
 });
 
-test('la mezcla adelanta la voz lo indicado y no satura', () => {
-  const n = 2000, sampleRate = 1000;
-  const voice = new Int16Array(n), beatPcm = new Int16Array(n);
-  beatPcm[200] = beatPcm[201] = 20000;   // cuadro 100
-  voice[300] = voice[301] = 20000;       // cuadro 150 = 50 ms tarde
-  const mix = mixTake({ voice, beat: beatPcm, sampleRate, syncMs: 50 });
-  assert.equal(mix[200], 32000);
-  assert.equal(mix[300], 0);
-  assert.equal(mixTake({ voice, beat: beatPcm, sampleRate, syncMs: 50 }, { voiceOnly: true }), voice);
+/* Mide cuánto hay de un tono dentro de la mezcla, en dB. */
+const RATE = 8000;
+const tone = (f, amp, { from = 0, secs = 2, rate = RATE } = {}) => {
+  const n = secs * rate, out = new Int16Array(n * 2);
+  for (let i = Math.round(from * rate); i < n; i++) out[i * 2] = out[i * 2 + 1] = 32767 * amp * Math.sin((2 * Math.PI * f * i) / rate);
+  return out;
+};
+const amount = (pcm, f) => {
+  let a = 0, b = 0;
+  const n = pcm.length / 2;
+  for (let i = 0; i < n; i++) { a += pcm[i * 2] * Math.cos((2 * Math.PI * f * i) / RATE); b += pcm[i * 2] * Math.sin((2 * Math.PI * f * i) / RATE); }
+  return 20 * Math.log10((2 * Math.hypot(a, b)) / n / 32767 + 1e-9);
+};
+const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a.toFixed(1)} en vez de ${b}`);
+
+test('una toma grabada bajísima se escucha a volumen de canción', async () => {
+  for (const amp of [0.5, 0.05, 0.006]) {
+    const mix = await mixTake({ voice: tone(300, amp), beat: null, sampleRate: RATE });
+    near(loudness(mix, RATE), -14, 0.6, `voz a ${amp}`);
+  }
 });
 
-test('la mezcla respeta los volúmenes de voz y base', () => {
-  const t = { voice: Int16Array.of(1000, 1000), beat: Int16Array.of(400, 400), sampleRate: 1000, syncMs: 0 };
-  assert.deepEqual([...mixTake({ ...t, voiceVol: 1.5, beatVol: 0.5 })], [1700, 1700]);
-  assert.deepEqual([...mixTake({ ...t, beatVol: 0 })], [1000, 1000]);
+test('la voz baja queda por encima de un beat fuerte, y nada recorta', async () => {
+  const mix = await mixTake({ voice: tone(300, 0.01), beat: tone(100, 0.8), sampleRate: RATE, syncMs: 0 });
+  near(amount(mix, 300) - amount(mix, 100), 2, 0.7, 'voz contra beat');
+  assert.ok(mix.every((v) => Math.abs(v) <= 31000));
+});
+
+test('un silencio no se convierte en ruido', async () => {
+  const mix = await mixTake({ voice: new Int16Array(RATE * 2).fill(3), beat: null, sampleRate: RATE });
+  assert.ok(mix.every((v) => Math.abs(v) <= 3));
+});
+
+test('la mezcla adelanta la voz lo indicado', async () => {
+  const mix = await mixTake({ voice: tone(300, 0.3, { from: 1.05 }), beat: new Int16Array(RATE * 4), sampleRate: RATE, syncMs: 50 });
+  const first = mix.findIndex((v) => Math.abs(v) > 500) / 2 / RATE;
+  assert.ok(Math.abs(first - 1) < 0.002, `arranca en ${first}`);
+});
+
+test('los canales extra entran en su lugar, con su volumen y aunque tengan otra frecuencia de muestreo', async () => {
+  const layers = [
+    { id: 1, vol: 1, syncMs: 0, sampleRate: RATE, voice: tone(500, 0.02) },
+    { id: 2, vol: 0.5, syncMs: 0, sampleRate: 11025, voice: tone(700, 0.4, { rate: 11025 }) },
+    { id: 3, vol: 0, syncMs: 0, sampleRate: RATE, voice: tone(900, 0.4) },
+  ];
+  const mix = await mixTake({ voice: tone(300, 0.1), beat: tone(100, 0.5), sampleRate: RATE, syncMs: 0, layers });
+  const main = amount(mix, 300);
+  near(amount(mix, 500) - main, -3, 0.7, 'canal 1');
+  near(amount(mix, 700) - main, -9, 0.9, 'canal 2 a la mitad');
+  assert.ok(amount(mix, 900) < -55, 'canal en cero');
+  const only = await mixTake({ voice: tone(300, 0.1), beat: tone(100, 0.5), sampleRate: RATE, syncMs: 0, layers }, { voiceOnly: true });
+  assert.ok(amount(only, 100) < -55 && amount(only, 500) > -30, 'sólo voces');
 });
 
 test('el WAV tiene un encabezado correcto', async () => {

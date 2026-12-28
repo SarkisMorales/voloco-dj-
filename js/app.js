@@ -3,7 +3,8 @@ import { Stage } from './stage.js';
 import { PADS, PRESETS } from './presets.js';
 import { DELAY_DIVS, HARMONIES, MAX_HARMONIES, NOTES, NOTES_EN, SCALES, maskFor, noteName } from './theory.js';
 import {
-  Backup, TakeBuilder, clearBackup, deleteTake, encodeMp3, encodeWav, kvGet, kvSet, loadTakes, mixTake, recoverTake, saveTake, withAudio,
+  Backup, MAX_LAYERS, TakeBuilder, clearBackup, deleteLayer, deleteTake, encodeMp3, encodeWav, kvGet, kvSet, loadTakes, mixTake, recoverTake,
+  saveLayer, saveTake,
 } from './takes.js';
 import { BEATS } from './beats.js';
 
@@ -23,7 +24,7 @@ const KEY = 'falsete.v1';
 const DEFAULTS = {
   root: 9, scale: 'minor', custom: null,
   preset: 'trap', voice: clone(PRESETS[0].voice), fx: clone(PRESETS[0].fx), mine: [],
-  inputGain: 1, gateDb: -52, monitor: true, monitorVol: 0.9, device: '',
+  inputGain: 1, autoGain: true, gateDb: -52, monitor: true, monitorVol: 0.9, device: '',
   beatVol: 0.7, bpm: 90, loop: false, autoBeat: true, beatKind: '', countIn: true,
   syncAuto: true, sync: 60, latch: false, tab: 'live', lyrics: '',
 };
@@ -118,9 +119,9 @@ const SLIDERS = {
     ['fx.revMix', 'Reverb', 0, 1, 0.01, pct],
     ['fx.revSize', 'Tamaño de la sala', 0.4, 6, 0.1, (v) => `${v.toFixed(1).replace('.', ',')} s`],
   ],
-  's-beat': [['beatVol', 'Volumen de la base', 0, 1, 0.01, pct]],
+  's-beat': [['beatVol', 'Volumen del beat', 0, 1, 0.01, pct]],
   's-input': [
-    ['inputGain', 'Ganancia de entrada', 0.2, 6, 0.05, (v) => signed(Math.round(20 * Math.log10(v)), ' dB')],
+    ['inputGain', 'Ganancia de entrada', 0.2, 12, 0.05, (v) => signed(Math.round(20 * Math.log10(v)), ' dB')],
     ['gateDb', 'Compuerta de ruido', -80, -20, 1, (v) => (v <= -80 ? 'apagada' : signed(v, ' dB'))],
   ],
   's-mon': [['monitorVol', 'Volumen de tu voz', 0, 1.5, 0.01, pct]],
@@ -159,6 +160,7 @@ for (const [host, defs] of Object.entries(SLIDERS)) {
     input.addEventListener('input', () => {
       const x = +input.value;
       set(path, map ? map.to(x) : x);
+      if (path === 'inputGain') $('autogain').checked = S.autoGain = false;
       out.textContent = fmt(get(path));
       input.setAttribute('aria-valuetext', out.textContent);
       paintRange(input);
@@ -213,6 +215,7 @@ toggle('latch', () => S.latch, (v) => { S.latch = v; if (!v) { held.clear(); pai
 toggle('loop', () => S.loop, (v) => { S.loop = v; });
 toggle('auto', () => S.autoBeat, (v) => { S.autoBeat = v; });
 toggle('countin', () => S.countIn, (v) => { S.countIn = v; });
+toggle('autogain', () => S.autoGain, (v) => { S.autoGain = v; });
 toggle('syncauto', () => S.syncAuto, (v) => { S.syncAuto = v; });
 painters.push(() => {
   $('s-sync').hidden = S.syncAuto;
@@ -374,7 +377,7 @@ addEventListener('keyup', (e) => {
 addEventListener('blur', () => { if (!S.latch && held.size) { held.clear(); paintPads(); apply(); } });
 
 /* ---------------- Pestañas ---------------- */
-for (const [id, name] of [['live', 'En vivo'], ['voice', 'Voz'], ['fx', 'Efectos'], ['beat', 'Base'], ['lyrics', 'Letra'], ['takes', 'Tomas']]) {
+for (const [id, name] of [['live', 'En vivo'], ['voice', 'Voz'], ['fx', 'Efectos'], ['beat', 'Beat'], ['lyrics', 'Letra'], ['takes', 'Tomas']]) {
   const b = el('button', { type: 'button', textContent: name });
   b.onclick = () => { S.tab = id; paintTabs(); persist(); };
   b.dataset.id = id;
@@ -481,6 +484,7 @@ engine.addEventListener('status', ({ detail: s }) => {
   stage.push(s);
   lastLevel = s.level;
   guardHowl(s);
+  autoLevel(s);
   const k = s.target == null ? null : ((s.target % 12) + 12) % 12;
   if (k !== hit) {
     if (hit != null) pianoKeys[hit].classList.remove('hit');
@@ -497,7 +501,7 @@ engine.addEventListener('status', ({ detail: s }) => {
 let howlT = 0, howlNote = null;
 function guardHowl({ level, inNote }) {
   const t = performance.now();
-  if (engine.source !== 'mic' || !S.monitor || level < 0.95 || (inNote != null && howlNote != null && Math.abs(inNote - howlNote) > 0.6)) {
+  if (engine.source !== 'mic' || !S.monitor || level < 0.95 * Math.min(1, S.inputGain) || (inNote != null && howlNote != null && Math.abs(inNote - howlNote) > 0.6)) {
     howlT = t;
     howlNote = inNote;
     return;
@@ -508,6 +512,28 @@ function guardHowl({ level, inNote }) {
   refresh();
   toast('Se estaba acoplando, así que apagué Oírme. Ponete auriculares y volvé a prenderlo.', 12000,
     { label: 'Prender', run: () => { S.monitor = true; refresh(); } });
+}
+
+/** El micrófono entra crudo y en muchos celulares llega bajísimo: sube la ganancia hasta que cantar llegue a un nivel sano. */
+let gainT = 0, clipT = 0, peak = 0, sung = 0, floor = 1;
+function autoLevel({ level, inNote }) {
+  if (!S.autoGain || engine.source !== 'mic') return;
+  const t = performance.now();
+  if (level > 0.97 && t - clipT > 2000) {
+    clipT = t;
+    S.inputGain = Math.max(0.3, S.inputGain * 0.8);
+    return refresh();
+  }
+  // Si la voz llega tan baja que no abre la compuerta no hay nota: alcanza con que se despegue bien del ruido de fondo.
+  floor = Math.max(1e-4, Math.min(floor * 1.005, level));
+  if (inNote != null || level > floor * 8) { peak = Math.max(peak, level); sung++; }
+  if (t - gainT < 600) return;
+  if (sung > 12 && peak < 0.3 && S.inputGain < 12) {
+    S.inputGain = Math.min(12, S.inputGain * Math.min(1.4, 0.4 / peak));
+    refresh();
+  }
+  gainT = t;
+  peak = sung = 0;
 }
 
 // Números que no necesitan 45 cuadros por segundo
@@ -542,7 +568,7 @@ setInterval(() => {
 /* ---------------- Base ---------------- */
 let seeking = false;
 let beatJob = 0;   // descarta resultados viejos si se elige otra base mientras tanto
-let beatSig = '';  // con qué tonalidad y tempo está hecha la base incluida
+let beatSig = '';  // con qué tonalidad y tempo está hecha la base incluido
 let fileBeat = null; // { name, info } de la base propia
 let renderTimer;
 
@@ -561,11 +587,12 @@ function work(job, arg) {
 
 function paintBeat() {
   const mine = !S.beatKind && fileBeat;
-  $('beatname').textContent = mine ? fileBeat.name : 'Cargar una base tuya';
+  $('beatname').textContent = mine ? fileBeat.name : 'Cargar un beat tuyo';
   $('beatinfo').textContent = mine ? fileBeat.info : 'MP3, WAV o M4A. Detecto la tonalidad y el tempo.';
   $('beatctl').hidden = !engine.beat;
   $('beatfile').hidden = !mine;
   if (engine.beat) $('bdur').textContent = mmss(engine.beat.duration);
+  $('livebeat').textContent = S.beatKind ? `Beat: ${BEATS[S.beatKind].name}` : mine ? `Beat: ${fileBeat.name}` : 'Meter un beat para cantar encima';
   paintPlay();
 }
 
@@ -604,7 +631,7 @@ async function pickBuiltin(kind) {
   await ready;
   await engine.playBeat(0);
   paintPlay();
-  if (had) toast(`${had} sigue guardada.`, 6000, { label: 'Volver a usarla', run: () => pickBuiltin(S.beatKind) });
+  if (had) toast(`${had} sigue guardado.`, 6000, { label: 'Volver a usarlo', run: () => pickBuiltin(S.beatKind) });
 }
 for (const [id, b] of Object.entries(BEATS)) {
   const c = el('button', { type: 'button', textContent: b.name });
@@ -691,16 +718,21 @@ addEventListener('drop', (e) => { e.preventDefault(); $('drop').classList.remove
 
 function paintPlay() {
   $('play').setAttribute('aria-pressed', engine.beatPlaying);
-  $('play').querySelector('span').textContent = rendering && !engine.beat ? 'Armando' : 'Base';
+  $('play').querySelector('span').textContent = rendering && !engine.beat ? 'Armando' : 'Beat';
   $('play').querySelector('use').setAttribute('href', engine.beatPlaying ? '#i-pause' : '#i-play');
 }
+function openBeat() {
+  S.tab = 'beat';
+  paintTabs();
+  $('beats').firstElementChild.focus();
+}
+$('livebeat').onclick = openBeat;
 $('play').onclick = async () => {
   if (rendering) await rendering;
+  if (engine.recording && layerOf) return; // sumando un canal ya suena la toma
   if (!engine.beat) {
-    S.tab = 'beat';
-    paintTabs();
-    $('beats').firstElementChild.focus();
-    return toast('Elegí una base incluida o cargá la tuya.');
+    openBeat();
+    return toast('Elegí un beat incluido o cargá el tuyo.');
   }
   if (engine.beatPlaying) engine.pauseBeat();
   else { player.pause(); apply(); await engine.playBeat(); }
@@ -735,25 +767,49 @@ function paintRec() {
   $('rec').setAttribute('aria-label', counting ? 'Cancelar la cuenta' : on ? 'Terminar la grabación' : 'Grabar');
   $('clock').classList.toggle('on', engine.recording);
 }
-async function startRec() {
-  if (!engine.live && !(await start('mic'))) return;
-  if (engine.recording || counting) return;
-  $('player').pause();
-  if (rendering && S.autoBeat) await rendering;
-  const lead = S.autoBeat && engine.beat && !engine.beatPlaying;
+let layerOf = null, preparing = false; // la toma a la que se le está sumando un canal
+async function startRec(over = null) {
+  if (engine.recording || counting || preparing) return;
+  preparing = true;
+  try {
+    stopPlayer();
+    if (!engine.live && !(await start('mic'))) return;
+    await record(over);
+  } catch {
+    counting = false;
+    layerOf = null;
+    paintRec();
+    toast('No pude empezar a grabar. Probá otra vez.');
+  } finally { preparing = false; }
+}
+async function record(over) {
+  let back = null;
+  if (over) {
+    if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); }
+    const pcm = await mixTake(over), L = new Float32Array(pcm.length / 2), R = new Float32Array(L.length);
+    for (let i = 0; i < L.length; i++) { L[i] = pcm[i * 2] / 32768; R[i] = pcm[i * 2 + 1] / 32768; }
+    back = engine.toBuffer({ L, R, sr: over.sampleRate });
+  } else if (rendering && S.autoBeat) await rendering;
+  const lead = back || (S.autoBeat && engine.beat && !engine.beatPlaying);
   let at = 0;
   if (lead && S.countIn) {
     counting = true;
     paintRec();
-    at = await engine.countIn(S.bpm, (k) => { $('count').textContent = k; });
+    at = await engine.countIn(over?.bpm || S.bpm, (k) => { $('count').textContent = k; });
     $('count').textContent = '';
     counting = false;
     if (at == null || !engine.live) return paintRec();
   }
-  if (lead) { engine.playBeat(0, at); paintPlay(); }
+  layerOf = over;
+  if (back) {
+    at ||= engine.ctx.currentTime + 0.1;
+    // Al terminar la toma deja un momento más, por lo que tarda en llegar la voz.
+    engine.playBack(back, at, () => setTimeout(() => { if (layerOf === over) stopRec(); }, 500));
+  } else if (lead) { engine.playBeat(0, at); paintPlay(); }
   const n = Math.max(0, ...takes.map((t) => +(t.name.match(/^Toma (\d+)/)?.[1] || 0))) + 1;
   recMeta = {
-    id: Date.now(), name: `Toma ${n}`, sampleRate: engine.ctx.sampleRate, style: current().name,
+    id: Date.now(), name: `Toma ${n}`, sampleRate: engine.ctx.sampleRate, style: current().name, bpm: S.bpm,
+    ...(over && { layerOf: over.id }),
     syncMs: S.syncAuto ? Math.round(engine.latency().total) : S.sync,
   };
   builder = new TakeBuilder();
@@ -767,10 +823,11 @@ async function startRec() {
 function stopRec() {
   if (!engine.recording) return;
   engine.stopRec();
+  engine.stopBack();
   if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); }
   paintRec();
 }
-$('rec').onclick = () => (counting ? engine.cancelCount?.() : engine.recording ? stopRec() : startRec());
+$('rec').onclick = () => (counting ? engine.cancelCount?.() : engine.recording ? stopRec() : startRec(null));
 
 /** Con la toma ya en disco no hace falta tenerla también en memoria. */
 const light = ({ voice, beat, ...meta }) => meta;
@@ -778,9 +835,18 @@ engine.addEventListener('chunk', async ({ detail }) => {
   if (!builder) return;
   if (!detail.done) { builder.push(detail); backup.push(detail); return; }
   const b = builder, bk = backup;
-  builder = backup = null;
+  const over = layerOf;
+  builder = backup = layerOf = null;
   if (b.frames < recMeta.sampleRate * 0.3) { await bk.clear(); return unlock?.(); }
   const { voice, beat, frames } = b.finish();
+  if (over) {
+    try {
+      const l = await addLayer(over, recMeta, voice);
+      await bk.clear();
+      toast(`${l.name} sumado a ${over.name}.`, 6000, { label: 'Escuchar', run: () => { S.tab = 'takes'; paintTabs(); [...$('takes').children].find((li) => li.take === over)?.querySelector('.pp').click(); } });
+    } catch { toast('No hay espacio para guardar ese canal. Borrá alguna toma y probá otra vez.', 9000); }
+    return unlock?.();
+  }
   const take = { ...recMeta, dur: frames / recMeta.sampleRate, voice, beat, hasBeat: !!beat };
   takes.unshift(take);
   paintTakes();
@@ -797,10 +863,27 @@ engine.addEventListener('chunk', async ({ detail }) => {
   unlock?.();
 });
 
+/** Suma una voz ya grabada como canal extra de una toma. */
+async function addLayer(t, meta, voice) {
+  const used = (t.layers || []).map((l) => l.name);
+  let n = 1;
+  while (used.includes(`Canal ${n}`)) n++;
+  const l = { id: meta.id, name: `Canal ${n}`, style: meta.style, sampleRate: meta.sampleRate, syncMs: meta.syncMs, vol: 1 };
+  await saveLayer({ ...t, layers: [...(t.layers || []), l] }, l, voice);
+  t.layers = [...(t.layers || []), l];
+  openMix.add(t.id);
+  paintTakes();
+  return l;
+}
+
 /** Si la página se cerró grabando, rescata lo que se llegó a grabar. */
 async function rescue() {
   const t = await recoverTake();
-  if (t && t.dur > 1) {
+  const over = t?.layerOf && takes.find((x) => x.id === t.layerOf);
+  if (over && t.dur > 1 && (over.layers || []).length < MAX_LAYERS) {
+    await addLayer(over, t, t.voice);
+    toast(`Recuperé un canal de ${over.name} que se había cortado.`, 9000);
+  } else if (t && t.dur > 1) {
     t.name += ' (recuperada)';
     await saveTake(t);
     takes.unshift(light(t));
@@ -813,6 +896,8 @@ async function rescue() {
 /* ---------------- Tomas ---------------- */
 const player = $('player');
 let playing = null;
+/** Un instante de silencio: reproducirlo dentro del toque le da permiso al reproductor para lo que venga después. */
+const HUSH = URL.createObjectURL(encodeWav(new Int16Array(882), 44100));
 const openMix = new Set();
 const fileName = (t, tail, ext) => `${t.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'toma'}${tail}.${ext}`;
 
@@ -840,7 +925,7 @@ async function deliver(name, blob) {
 
 function stopPlayer() {
   player.pause();
-  if (player.src) URL.revokeObjectURL(player.src);
+  if (player.src && player.src !== HUSH) URL.revokeObjectURL(player.src);
   player.removeAttribute('src');
   playing = null;
 }
@@ -858,19 +943,26 @@ function paintTakes() {
     const load = async (at = 0) => {
       stopPlayer();
       playing = t.id;
-      const pcm = mixTake(await withAudio(t));
+      player.src = HUSH;
+      player.play().catch(() => {});
+      pp.ariaBusy = 'true';
+      const pcm = await mixTake(t).finally(() => { pp.ariaBusy = 'false'; });
       if (playing !== t.id) return false; // eligieron otra mientras cargaba
       player.src = URL.createObjectURL(encodeWav(pcm, t.sampleRate));
       player.currentTime = at;
       return true;
     };
     const play = () => {
+      // Con el micrófono abierto el celular reproduce a volumen de llamada: lo suelta para escuchar. Grabar lo vuelve a prender.
+      if (coarse && engine.source === 'mic') engine.stopSource();
+      engine.session('playback');
       if (engine.beatPlaying && !engine.recording) { engine.pauseBeat(); paintPlay(); }
       return player.play().catch((e) => { if (e.name === 'NotAllowedError') toast('Ya está cargada: tocá otra vez para escucharla.'); });
     };
     const fail = () => { playing = null; toast('No pude leer el audio de esta toma.'); };
     pp.onclick = async () => {
       if (engine.recording) return toast('Terminá la grabación para escuchar una toma.');
+      if (pp.ariaBusy === 'true' || counting || preparing) return;
       if (playing === t.id && player.src) return player.paused ? play() : player.pause();
       try { if (await load()) await play(); } catch { fail(); }
     };
@@ -886,29 +978,49 @@ function paintTakes() {
     li.take = t;
     li.append(el('header', {}, pp, name, el('time', { textContent: mmss(t.dur) })), pos);
 
-    if (t.hasBeat) {
-      const box = el('div');
-      const knob = (label, key, max, fmt, scale = 1) => {
-        const v0 = Math.round((t[key] ?? 1) * scale);
-        const out = el('output', { textContent: fmt(v0) });
-        const input = el('input', { type: 'range', min: 0, max, step: 1, value: v0 });
-        input.oninput = () => { t[key] = input.value / scale; out.textContent = fmt(+input.value); paintRange(input); };
-        input.onchange = async () => {
-          saveTake(t).catch(() => {});
-          if (playing !== t.id || !player.src) return;
-          const at = player.currentTime, run = !player.paused;
-          try { if (await load(at) && run) await play(); } catch { fail(); }
-        };
-        paintRange(input);
-        box.append(el('label', { className: 'sl' }, el('span', { textContent: label }), out, input));
+    const layers = t.layers || [];
+    const box = el('div');
+    const remix = async () => {
+      saveTake(t).catch(() => {});
+      if (playing !== t.id || !player.src) return;
+      const at = player.currentTime, run = !player.paused;
+      try { if (await load(at) && run) await play(); } catch { fail(); }
+    };
+    const knob = (label, v0, max, unit, put, ...extra) => {
+      const out = el('output', { textContent: v0 + unit });
+      const input = el('input', { type: 'range', min: 0, max, step: 1, value: v0 });
+      input.oninput = () => { put(+input.value); out.textContent = input.value + unit; paintRange(input); };
+      input.onchange = remix;
+      paintRange(input);
+      box.append(el('div', { className: 'chan' }, el('label', { className: 'sl' }, el('span', { textContent: label }), out, input), ...extra));
+    };
+    const vol = (label, o, key, ...extra) => knob(label, Math.round((o[key] ?? 1) * 100), 200, '%', (v) => { o[key] = v / 100; }, ...extra);
+    if (t.hasBeat) vol('Beat', t, 'beatVol');
+    if (t.hasBeat || layers.length) vol('Voz principal', t, 'voiceVol');
+    for (const l of layers) {
+      const rm = el('button', { type: 'button', textContent: 'Quitar', ariaLabel: `Quitar ${l.name}` });
+      rm.onclick = () => {
+        const i = t.layers.indexOf(l), put = (list) => { t.layers = list; if (playing === t.id) stopPlayer(); saveTake(t).catch(() => {}); paintTakes(); };
+        put(t.layers.filter((x) => x !== l));
+        toast(`Quité ${l.name}.`, 7000, { label: 'Deshacer', run: () => put(t.layers.toSpliced ? t.layers.toSpliced(i, 0, l) : [...t.layers.slice(0, i), l, ...t.layers.slice(i)]) },
+          () => deleteLayer(t, l).catch(() => {}));
       };
-      knob('Voz', 'voiceVol', 200, (v) => `${v}%`, 100);
-      knob('Base', 'beatVol', 200, (v) => `${v}%`, 100);
-      knob('Adelantar la voz', 'syncMs', 400, (v) => `${v} ms`);
-      const mix = el('details', { open: openMix.has(t.id) }, el('summary', { textContent: 'Mezcla' }), box);
+      vol(`${l.name} · ${l.style}`, l, 'vol', rm);
+    }
+    if (t.hasBeat || layers.length) {
+      knob('Adelantar las voces', t.syncMs || 0, 400, ' ms', (v) => {
+        for (const l of layers) l.syncMs += v - (t.syncMs || 0);
+        t.syncMs = v;
+      });
+      const mix = el('details', { open: openMix.has(t.id) }, el('summary', { textContent: `Canales (${1 + layers.length + (t.hasBeat ? 1 : 0)})` }), box);
       mix.ontoggle = () => (mix.open ? openMix.add(t.id) : openMix.delete(t.id));
       li.append(mix);
     }
+    const left = MAX_LAYERS - layers.length;
+    const more = el('button', { type: 'button', className: 'addch', disabled: !left,
+      textContent: left ? `Grabar otra voz encima (${left === 1 ? 'queda 1' : `quedan ${left}`})` : 'Ya usaste los 3 canales extra' });
+    more.onclick = () => startRec(t);
+    li.append(more);
 
     const acts = el('div', { className: 'acts' });
     const action = (label, job) => {
@@ -922,10 +1034,10 @@ function paintTakes() {
       };
       acts.append(b);
     };
-    action('MP3', async (prog) => deliver(fileName(t, '', 'mp3'), await encodeMp3(mixTake(await withAudio(t)), t.sampleRate, prog)));
+    action('MP3', async (prog) => deliver(fileName(t, '', 'mp3'), await encodeMp3(await mixTake(t), t.sampleRate, prog)));
     // Dentro de Claude sólo se permiten ciertos formatos, y WAV no es uno.
-    if (!inClaude) action('WAV', async () => deliver(fileName(t, '', 'wav'), encodeWav(mixTake(await withAudio(t)), t.sampleRate)));
-    if (t.hasBeat) action('Sólo voz', async (prog) => deliver(fileName(t, ' (voz)', 'mp3'), await encodeMp3(mixTake(await withAudio(t), { voiceOnly: true }), t.sampleRate, prog)));
+    if (!inClaude) action('WAV', async () => deliver(fileName(t, '', 'wav'), encodeWav(await mixTake(t), t.sampleRate)));
+    if (t.hasBeat) action(layers.length ? 'Sólo voces' : 'Sólo voz', async (prog) => deliver(fileName(t, layers.length ? ' (voces)' : ' (voz)', 'mp3'), await encodeMp3(await mixTake(t, { voiceOnly: true }), t.sampleRate, prog)));
     const del = el('button', { type: 'button', className: 'del', textContent: 'Borrar' });
     del.onclick = () => {
       if (playing === t.id) stopPlayer();
@@ -934,7 +1046,7 @@ function paintTakes() {
       paintTakes();
       // Se borra del disco recién cuando vence el aviso.
       toast(`Borré ${t.name}.`, 7000, { label: 'Deshacer', run: () => { takes.splice(i, 0, t); paintTakes(); } },
-        () => deleteTake(t.id).catch(() => {}));
+        () => deleteTake(t).catch(() => {}));
     };
     acts.append(del);
     li.append(acts);

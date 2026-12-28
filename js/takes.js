@@ -20,28 +20,76 @@ export class TakeBuilder {
   }
 }
 
-/**
- * Mezcla voz y base. La voz se adelanta `syncMs` para compensar la demora
- * del equipo: el cantante escucha la base tarde y el micrófono llega tarde.
- */
-export function mixTake(take, { voiceOnly = false } = {}) {
-  const { voice, beat, sampleRate, voiceVol = 1, beatVol = 1 } = take;
-  if (voiceOnly || !beat) return voice;
-  const off = Math.round(((take.syncMs || 0) / 1000) * sampleRate) * 2;
-  const n = beat.length;
-  const mix = new Float32Array(n);
-  let peak = 0;
-  for (let i = 0; i < n; i++) {
-    const j = i + off;
-    const v = beat[i] * beatVol + (j >= 0 && j < n ? voice[j] * voiceVol : 0);
-    mix[i] = v;
-    const a = v < 0 ? -v : v;
-    if (a > peak) peak = a;
+/** Volumen percibido aproximado, en dB: promedio de los tramos donde de verdad suena algo. */
+export function loudness(pcm, sampleRate) {
+  const size = Math.round(sampleRate * 0.2) * 2, blocks = [];
+  for (let i = 0; i < pcm.length; i += size) {
+    const end = Math.min(pcm.length, i + size);
+    let e = 0;
+    for (let k = i; k < end; k++) e += pcm[k] * pcm[k];
+    e /= (end - i) * 32768 * 32768;
+    if (e > 1e-6) blocks.push(e); // menos de -60 dB es silencio
   }
-  const g = peak > 32000 ? 32000 / peak : 1;
-  const out = new Int16Array(n);
-  for (let i = 0; i < n; i++) out[i] = mix[i] * g;
+  if (!blocks.length) return null;
+  const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+  const floor = mean(blocks) / 10;
+  return 10 * Math.log10(mean(blocks.filter((e) => e >= floor)));
+}
+const lift = (db, target) => (db == null ? 1 : 10 ** (Math.max(-24, Math.min(36, target - db)) / 20));
+
+/** Lleva la mezcla a volumen de canción y frena los picos sin recortarlos. */
+function master(mix, sampleRate) {
+  const n = mix.length / 2, top = 31000;
+  const g = lift(loudness(mix, sampleRate), -14);
+  const env = new Float32Array(n);
+  const attack = 1 - Math.exp(-1 / (sampleRate * 0.003)), release = 1 - Math.exp(-1 / (sampleRate * 0.09));
+  let e = 1;
+  for (let i = n - 1; i >= 0; i--) {
+    const p = Math.max(Math.abs(mix[i * 2]), Math.abs(mix[i * 2 + 1])) * g;
+    e = Math.min(p > top ? top / p : 1, e + (1 - e) * attack);
+    env[i] = e;
+  }
+  const out = new Int16Array(mix.length);
+  e = 1;
+  for (let i = 0; i < n; i++) {
+    e = Math.min(env[i], e + (1 - e) * release);
+    out[i * 2] = mix[i * 2] * g * e;
+    out[i * 2 + 1] = mix[i * 2 + 1] * g * e;
+  }
   return out;
+}
+
+/** Canales extra que entran encima de la primera voz. */
+export const MAX_LAYERS = 3;
+
+/**
+ * Mezcla el beat, la voz y los canales extra. Cada canal se nivela solo antes de aplicar
+ * el volumen elegido, porque un micrófono de celular puede llegar 30 dB más bajo que el beat.
+ * Las voces se adelantan `syncMs` para compensar la demora del equipo: se escucha el beat
+ * tarde y el micrófono llega tarde.
+ */
+export async function mixTake(take, { voiceOnly = false } = {}) {
+  const { voice, beat } = await withAudio(take);
+  const { sampleRate: sr, voiceVol = 1, beatVol = 1, layers = [] } = take;
+  const mix = new Float32Array(voice.length), n = voice.length / 2;
+  const add = (pcm, rate, target, vol, syncMs) => {
+    if (!vol) return;
+    const g = lift(loudness(pcm, rate), target) * vol, len = pcm.length / 2;
+    const step = rate / sr, off = Math.round(((syncMs || 0) / 1000) * rate);
+    for (let i = 0; i < n; i++) {
+      const x = i * step + off, a = Math.floor(x), f = x - a;
+      if (a < 0) continue;
+      if (a >= len) break;
+      const b = a + 1 < len ? a + 1 : a;
+      mix[i * 2] += (pcm[a * 2] * (1 - f) + pcm[b * 2] * f) * g;
+      mix[i * 2 + 1] += (pcm[a * 2 + 1] * (1 - f) + pcm[b * 2 + 1] * f) * g;
+    }
+  };
+  if (beat && !voiceOnly) add(beat, sr, -18, beatVol, 0);
+  add(voice, sr, -16, voiceVol, beat ? take.syncMs : 0);
+  // De a uno, para no tener todos los canales en memoria a la vez.
+  for (const l of layers) if (l.vol) add((await layerAudio(take, l)).voice, l.sampleRate, -19, l.vol, l.syncMs);
+  return master(mix, sr);
 }
 
 export function encodeWav(pcm, sampleRate, channels = 2) {
@@ -135,7 +183,23 @@ export const saveTake = ({ voice, beat, ...meta }) => tx(['takes', 'audio'], 're
   if (voice) a.put({ voice, beat }, meta.id);
   t.put(meta);
 });
-export const deleteTake = (id) => tx(['takes', 'audio'], 'readwrite', (t, a) => { a.delete(id); t.delete(id); });
+const layerKey = (take, layer) => `${take.id}:${layer.id}`;
+export const deleteTake = (take) => tx(['takes', 'audio'], 'readwrite', (t, a) => {
+  a.delete(take.id);
+  for (const l of take.layers || []) a.delete(layerKey(take, l));
+  t.delete(take.id);
+});
+/** Guarda el audio de un canal extra; la ficha de la toma se guarda en la misma operación. */
+export const saveLayer = ({ voice: _v, beat: _b, ...meta }, layer, voice) => tx(['takes', 'audio'], 'readwrite', (t, a) => {
+  a.put({ voice }, layerKey(meta, layer));
+  t.put(meta);
+});
+export const deleteLayer = (take, layer) => tx(['audio'], 'readwrite', (a) => { a.delete(layerKey(take, layer)); });
+async function layerAudio(take, layer) {
+  const a = layer.voice ? layer : await tx(['audio'], 'readonly', (s) => s.get(layerKey(take, layer)));
+  if (!a) throw new Error('falta el audio');
+  return a;
+}
 export const loadTakes = async () => ((await tx(['takes'], 'readonly', (t) => t.getAll())) || []).sort((a, b) => b.id - a.id);
 export async function withAudio(take) {
   if (take.voice) return take;

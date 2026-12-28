@@ -60,6 +60,7 @@
         <label class="check"><input type="checkbox" id="latch"><span>Dejar fijos</span></label>
         <p class="hint" id="padhint">Mantené apretado mientras cantás.</p>
       </div>
+      <button type="button" id="livebeat"></button>
     </section>
 
     <section class="panel" data-tab="voice" aria-label="Voz">
@@ -82,20 +83,20 @@
       <div id="s-rev"></div>
     </section>
 
-    <section class="panel" data-tab="beat" aria-label="Base">
-      <h3>Base</h3>
-      <div class="field"><span>Bases incluidas, en tu tonalidad y tempo</span><div id="beats" class="chips"></div></div>
+    <section class="panel" data-tab="beat" aria-label="Beat">
+      <h3>Beat</h3>
+      <div class="field"><span>Beats incluidos, en tu tonalidad y tempo</span><div id="beats" class="chips"></div></div>
       <label id="drop"><input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac"><b id="beatname"></b><span id="beatinfo"></span></label>
       <div id="beatctl" hidden>
         <div id="beatfile">
-          <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Posición de la base">
+          <input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Posición del beat">
           <div class="row"><span id="btime">0:00</span><label class="check"><input type="checkbox" id="loop"><span>Repetir</span></label><button type="button" id="nobeat" class="link">Quitar</button><span id="bdur">0:00</span></div>
         </div>
-        <label class="check"><input type="checkbox" id="auto"><span>Arrancarla al grabar</span></label>
+        <label class="check"><input type="checkbox" id="auto"><span>Arrancarlo al grabar</span></label>
         <label class="check"><input type="checkbox" id="countin"><span>Contar cuatro antes de grabar</span></label>
       </div>
       <div id="s-beat"></div>
-      <div class="field"><label for="bpm">Tempo (base y eco)</label>
+      <div class="field"><label for="bpm">Tempo (beat y eco)</label>
         <div class="row tempo"><input type="number" id="bpm" min="40" max="240" step="0.5" inputmode="decimal"><span>BPM</span><button id="half">÷2</button><button id="dbl">×2</button><button id="tap">Marcar</button></div>
       </div>
     </section>
@@ -118,7 +119,7 @@
     <button id="mic" aria-pressed="false"><svg><use href="#i-mic"/></svg><span>Micrófono</span></button>
     <button id="mon" aria-pressed="true"><svg><use href="#i-ear"/></svg><span>Oírme</span></button>
     <button id="rec" aria-pressed="false" aria-label="Grabar"><i></i></button>
-    <button id="play" aria-pressed="false"><svg><use href="#i-play"/></svg><span>Base</span></button>
+    <button id="play" aria-pressed="false"><svg><use href="#i-play"/></svg><span>Beat</span></button>
     <output id="clock">0:00</output>
   </footer>
 </div>
@@ -127,6 +128,7 @@
   <form method="dialog">
     <h2 id="dlgt">Ajustes de sonido</h2>
     <label class="field"><span>Entrada</span><select id="device"><option value="">Micrófono predeterminado</option></select></label>
+    <label class="check"><input type="checkbox" id="autogain"><span>Nivel automático del micrófono</span></label>
     <div id="s-input"></div>
     <div id="meter" aria-hidden="true"><i></i><b></b></div>
     <p class="hint">La raya marca la compuerta: lo que suena por debajo se silencia. Subila si hay ruido de fondo.</p>
