@@ -40,6 +40,7 @@ export class Stage {
   #size() {
     const r = this.cv.getBoundingClientRect();
     const d = Math.min(2, window.devicePixelRatio || 1);
+    this.drawn = null;
     this.w = r.width; this.h = r.height; this.d = d;
     this.cv.width = Math.round(r.width * d);
     this.cv.height = Math.round(r.height * d);
@@ -74,6 +75,11 @@ export class Stage {
   #draw() {
     const { g, w, h, d, pts } = this;
     if (!w || !h) return;
+    if (this.idle) { // el ejemplo está quieto: redibujarlo sólo gastaría batería
+      const key = [w, h, d, this.mask.join('')].join();
+      if (key === this.drawn) return;
+      this.drawn = key;
+    }
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, w, h);
     const span = this.span;
