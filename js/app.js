@@ -480,6 +480,7 @@ engine.addEventListener('status', ({ detail: s }) => {
   if (!engine.live) return;
   stage.push(s);
   lastLevel = s.level;
+  guardHowl(s);
   const k = s.target == null ? null : ((s.target % 12) + 12) % 12;
   if (k !== hit) {
     if (hit != null) pianoKeys[hit].classList.remove('hit');
@@ -491,6 +492,23 @@ engine.addEventListener('status', ({ detail: s }) => {
   if (s.inNote != null) centsAvg += ((s.inNote - s.target) * 100 - centsAvg) * 0.12;
   $('note').style.opacity = name ? 1 : 0.35;
 });
+
+/** Si el parlante vuelve a entrar por el micrófono, el nivel queda clavado en el tope en una sola nota. */
+let howlT = 0, howlNote = null;
+function guardHowl({ level, inNote }) {
+  const t = performance.now();
+  if (engine.source !== 'mic' || !S.monitor || level < 0.95 || (inNote != null && howlNote != null && Math.abs(inNote - howlNote) > 0.6)) {
+    howlT = t;
+    howlNote = inNote;
+    return;
+  }
+  if (howlNote == null) howlNote = inNote;
+  if (t - howlT < 1300) return;
+  S.monitor = false;
+  refresh();
+  toast('Se estaba acoplando, así que apagué Oírme. Ponete auriculares y volvé a prenderlo.', 12000,
+    { label: 'Prender', run: () => { S.monitor = true; refresh(); } });
+}
 
 // Números que no necesitan 45 cuadros por segundo
 setInterval(() => {
