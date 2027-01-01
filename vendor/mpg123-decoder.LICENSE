@@ -1,0 +1,4 @@
+mpg123-decoder 1.0.3 (MIT), Copyright Ethan Halsall
+https://github.com/eshaz/wasm-audio-decoders
+
+Incluye libmpg123 (LGPL 2.1), https://www.mpg123.de

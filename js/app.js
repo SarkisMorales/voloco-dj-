@@ -436,11 +436,23 @@ let lock;
 async function keepAwake() {
   try { if (!lock || lock.released) lock = await navigator.wakeLock?.request('screen'); } catch { /* opcional */ }
 }
+/* Al pasar a otra app (por ejemplo WhatsApp, para mandar el link) el celular corta el micrófono y
+ * pausa el audio. En Safari el micrófono puede volver mudo sin avisar, así que se abre de nuevo. */
+let singing = false;
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible' || !engine.live) return;
-  keepAwake();
-  if (engine.ctx.state !== 'running') engine.ctx.resume().catch(() => {});
+  if (document.visibilityState !== 'visible') { singing = engine.source === 'mic'; return; }
+  if (singing) wake(); else if (engine.live) { keepAwake(); engine.ctx.resume().catch(() => {}); }
 });
+async function wake() {
+  const { ctx } = engine, track = engine.stream?.getAudioTracks()[0];
+  const cut = ctx.state !== 'running' || engine.source !== 'mic' || !track || track.muted || track.readyState === 'ended' || !!navigator.audioSession;
+  keepAwake();
+  if (!cut) return;
+  // Sin un toque, `resume` puede quedar esperando para siempre.
+  await Promise.race([ctx.resume().catch(() => {}), new Promise((r) => setTimeout(r, 1200))]);
+  if (ctx.state === 'running' && await start('mic')) return;
+  toast('El celular pausó el micrófono.', 60000, { label: 'Seguir', run: wake });
+}
 
 function checkLatency() {
   const l = engine.latency();
@@ -1089,6 +1101,7 @@ $('presets').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'near
 initCast({
   engine, toast,
   look: () => ({ note: engine.live && $('note').style.opacity === '1' ? shown : '', color: current().color }),
+  sing: () => start('mic'),
   pause: () => { stopPlayer(); if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); } engine.stopSource(); },
 }).catch(() => {});
 

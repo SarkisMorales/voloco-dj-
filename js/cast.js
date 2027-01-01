@@ -63,6 +63,15 @@ function streamEncoder(sampleRate, onBytes) {
   return { push: (pcm) => push(pcm), stop: () => { push = () => {}; worker?.terminate(); } };
 }
 
+/** Decodificador propio, igual en todos los navegadores. Si no carga, queda el del navegador. */
+let own123;
+const decoder = () => (own123 ??= (async () => {
+  if (!self['mpg123-decoder']) await script('../vendor/mpg123-decoder.min.js');
+  const d = new self['mpg123-decoder'].MPEGDecoder({ enableGapless: false });
+  await d.ready;
+  return d;
+})().catch(() => null));
+
 /** Reproduce lo que llega. `onNow({ note, color })` avisa qué se está oyendo. */
 export class Listener {
   constructor(ctx) {
@@ -71,6 +80,9 @@ export class Listener {
     this.marks = [];
     this.id = null;
     this.heard = 0;
+    this.loud = 0;  // último momento en que llegó algo que no era silencio
+    this.bad = 0;   // pedazos seguidos que no se pudieron abrir
+    decoder();
   }
 
   #reset() {
@@ -84,15 +96,22 @@ export class Listener {
     const { frames, rate } = splitFrames(bytes);
     if (!frames.length) throw new Error('mp3');
     // Un cuadro MP3 se apoya en el anterior, así que se decodifica con los dos previos delante.
-    const buf = await new OfflineAudioContext(2, 1, rate).decodeAudioData(join([...before, ...frames]).buffer);
-    const want = frames.length * 1152 + FADE, n = Math.min(want, buf.length);
+    const all = [...before, ...frames], mpg = await decoder();
+    let chans = mpg?.decodeFrames(all).channelData;
+    if (!chans?.[0]?.length) {
+      const buf = await new OfflineAudioContext(2, 1, rate).decodeAudioData(join(all).buffer);
+      chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+    }
+    const want = frames.length * 1152 + FADE, n = Math.min(want, chans[0].length);
+    let peak = 0;
     const out = new AudioBuffer({ length: n, numberOfChannels: 2, sampleRate: rate });
     for (let c = 0; c < 2; c++) {
-      const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)).slice(-n);
+      const d = chans[Math.min(c, chans.length - 1)].slice(-n);
+      for (let i = 0; i < n; i += 4) peak = Math.max(peak, Math.abs(d[i]));
       for (let i = 0; i < FADE; i++) { d[i] *= i / FADE; d[n - 1 - i] *= i / FADE; }
       out.copyToChannel(d, c);
     }
-    return { out, dur: (frames.length * 1152) / rate };
+    return { out, peak, dur: (frames.length * 1152) / rate };
   }
 
   async take({ id, i, d, note, color }) {
@@ -108,7 +127,11 @@ export class Listener {
     const bytes = fromText(d);
     const before = this.tail?.i === i - 1 ? this.tail.frames : [];
     this.tail = { i, frames: splitFrames(bytes).frames.slice(-2) };
-    const { out, dur } = await this.decode(bytes, before);
+    let got;
+    try { got = await this.decode(bytes, before); } catch (e) { this.bad++; throw e; }
+    const { out, dur, peak } = got;
+    this.bad = 0;
+    if (peak > 0.01 || !this.loud) this.loud = now;
     const { ctx } = this;
     if (id !== this.id || ctx.state !== 'running') return;
     let at = this.base == null ? 0 : this.base + i * dur;
@@ -149,7 +172,7 @@ function myCode() {
 /**
  * Conecta la pantalla. `look()` da { note, color } de lo que se está cantando.
  */
-export async function initCast({ engine, toast, look, pause }) {
+export async function initCast({ engine, toast, look, pause, sing }) {
   const $ = (id) => document.getElementById(id);
   const own = !window.claude?.use; // página propia: alcanza con el link, sin cuentas
   let host, code;
@@ -190,8 +213,10 @@ export async function initCast({ engine, toast, look, pause }) {
     const copy = () => navigator.clipboard.writeText(link())
       .then(() => toast('Link copiado. Pegalo en WhatsApp.', 6000))
       .catch(() => prompt('Copiá este link y mandalo:', link()));
-    if (!navigator.share) return copy();
-    navigator.share({ text: 'Escuchame cantar en vivo:', url: link() }).catch((e) => { if (e.name !== 'AbortError') copy(); });
+    if (!navigator.share) { copy(); return sing(); }
+    navigator.share({ text: 'Escuchame cantar en vivo:', url: link() })
+      .catch((e) => { if (e.name !== 'AbortError') copy(); })
+      .then(() => { if (casting && !engine.live) sing(); });
   }
   async function go() {
     if (own) room.connect();
@@ -256,20 +281,23 @@ export async function initCast({ engine, toast, look, pause }) {
     $('livecast').hidden = host ? !room || failed : false;
     $('livecast').classList.toggle('on', !!casting);
     put($('livecast'), !host ? 'Escuchar en vivo'
-      : casting ? (heard ? `En vivo: ${heard} escuchando` : 'En vivo: nadie aún') : 'Que te escuchen');
+      : casting ? !engine.live && !engine.beatPlaying ? 'Falta el micrófono' : (heard ? `En vivo: ${heard} escuchando` : 'En vivo: nadie aún') : 'Que te escuchen');
     put($('caststate'), casting ? `Estás en vivo y ${heard ? people(heard) : 'todavía no escucha nadie'}.` : '');
     put($('castgo'), casting ? 'Dejar de transmitir' : own ? 'Mandar el link' : 'Empezar a transmitir');
     $('castlink').hidden = !own || !casting;
     if (own && casting && !room.online()) put($('caststate'), 'Conectando…');
+    if (casting && !engine.live) put($('caststate'), `${$('caststate').textContent} Tu micrófono está apagado: cerrá esto y tocá Micrófono.`);
     if ($('hear').hidden) return;
     const now = ear?.now();
     put($('hearnote'), now?.note || '');
     if (now?.color) $('hear').style.setProperty('--c', now.color);
     $('heargo').hidden = !!ear || failed;
+    $('hearhint').hidden = !now || performance.now() - ear.loud > 5000;
     put($('hearmsg'), failed ? own ? 'Este navegador no puede escuchar la transmisión. Probá abrir el link en Safari o Chrome.' : 'Para escuchar falta aceptar la invitación. Abrí el mail de Claude, tocá «View invitation» y entrá con tu cuenta. Si ya la aceptaste, recargá esta página.'
       : !room || (own && !room.online()) ? 'Conectando…'
         : ear && ear.ctx.state !== 'running' ? 'Está en pausa. Tocá la pantalla para seguir escuchando.'
-          : now ? 'En vivo. Te llega unos segundos después.'
+          : ear?.bad > 4 ? 'Llega el audio, pero este navegador no lo puede abrir. Probá con otro navegador.'
+          : now ? (performance.now() - ear.loud > 5000 ? 'Hay conexión, pero del otro lado no suena nada.' : 'En vivo. Te llega unos segundos después.')
             : live ? (ear ? 'Ya viene el sonido…' : 'Hay alguien cantando en vivo.')
               : ear ? 'Todavía no empezó. Dejá esta pantalla abierta: cuando arranque, suena sola.'
                 : 'Todavía no empezó. Tocá Escuchar y quedate por acá: cuando arranque, suena sola.');
@@ -283,6 +311,7 @@ export async function initCast({ engine, toast, look, pause }) {
   $('castlink').onclick = share;
   if (own) { $('caststeps').hidden = true; $('castown').hidden = false; }
   setInterval(() => { if (!$('hear').hidden) paint(); }, 80);
+  setInterval(() => { if (casting) paint(); }, 1000);
 
   if (!host) open(); // quien llega invitado viene a escuchar
   const down = () => {
