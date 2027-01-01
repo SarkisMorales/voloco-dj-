@@ -23,7 +23,7 @@ Abrí `http://localhost:5173`, ponete auriculares **con cable** y tocá **Cantar
 - **Grabar**: cuenta cuatro antes de arrancar para que entres a tiempo (se puede apagar).
 - **Canales**: sobre una toma podés grabar hasta 3 voces más, cada una con su estilo, su volumen y la opción de quitarla.
 - **Tomas**: voz y beat se guardan por separado y se nivelan solos, aunque el micrófono sea bajito; ajustás el volumen de cada una y la sincronía después, y exportás MP3, WAV o sólo la voz. Si la página se cierra grabando, al volver se recupera lo que habías cantado.
-- **Transmitir en vivo** (sólo en la versión que corre dentro de Claude): otra persona abre el link y te escucha mientras cantás, con unos segundos de demora.
+- **Transmitir en vivo**: mandás un link y otra persona te escucha mientras cantás, con unos segundos de demora y sin cuenta. El audio viaja cifrado por dos servidores MQTT públicos y gratuitos (EMQX y HiveMQ); la clave va sólo en el link. Dentro de Claude usa la sala del artifact, y ahí sí hace falta invitación.
 - **Letra**: la pegás en su pestaña y la leés mientras cantás.
 
 ### Teclado

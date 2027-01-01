@@ -1086,13 +1086,11 @@ loadTakes().then((t) => {
 });
 $('presets').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 
-if (inClaude) {
-  initCast({
-    engine, toast,
-    look: () => ({ note: engine.live && $('note').style.opacity === '1' ? shown : '', color: current().color }),
-    pause: () => { stopPlayer(); if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); } engine.stopSource(); },
-  }).catch(() => {});
-}
+initCast({
+  engine, toast,
+  look: () => ({ note: engine.live && $('note').style.opacity === '1' ? shown : '', color: current().color }),
+  pause: () => { stopPlayer(); if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); } engine.stopSource(); },
+}).catch(() => {});
 
 if ('serviceWorker' in navigator && !inClaude && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

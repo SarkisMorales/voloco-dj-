@@ -152,13 +152,15 @@
   <form method="dialog">
     <h2 id="dlgc">Que te escuchen en vivo</h2>
     <p>Tu voz con los efectos y el beat le llega a otra persona, esté donde esté, unos segundos después.</p>
-    <ol>
+    <p id="castown" hidden>Tocá el botón, mandale el link por WhatsApp y cantá. Del otro lado sólo hay que tocar <b>Escuchar</b>: no hace falta cuenta. El link sirve siempre.</p>
+    <ol id="caststeps">
       <li>Invitá a esa persona con su mail. Para entrar necesita una cuenta de Claude.</li>
       <li>Que abra el link y toque <b>Escuchar</b>.</li>
       <li>Empezá a transmitir y cantá como siempre.</li>
     </ol>
     <claude-share hidden><button type="button" class="ghost">Invitar</button></claude-share>
     <p class="hint" id="caststate"></p>
+    <button type="button" class="ghost" id="castlink" hidden>Mandar el link otra vez</button>
     <div class="row"><button class="big" id="castgo" value="ok"></button><button class="alt" value="">Cerrar</button></div>
   </form>
 </dialog>

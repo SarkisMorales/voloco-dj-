@@ -1,7 +1,8 @@
 import { script } from './takes.js';
+import { airRoom, isCode, newCode } from './air.js';
 
-/* Transmisión en vivo: quien canta manda la mezcla en MP3, de a pedacitos, por la sala del
- * artifact (`room`), y quien escucha los va empalmando con un par de segundos de reserva. */
+/* Transmisión en vivo: quien canta manda la mezcla en MP3, de a pedacitos, por una sala (la del
+ * artifact, o la de air.js en la página propia), y quien escucha los va empalmando con un par de segundos de reserva. */
 export const GROUP = 6;       // cuadros por mensaje: unos 216 ms, y entra en los 4 KB que admite la sala
 const LEAD = 2;               // segundos de reserva al escuchar, para aguantar los baches de la red
 const FADE = 160;             // muestras de fundido entre un pedazo y el siguiente
@@ -135,14 +136,33 @@ export class Listener {
   close() { this.#reset(); this.ctx.close().catch(() => {}); }
 }
 
+/** El código de quien canta no cambia: el link que mandó una vez sirve siempre. */
+function myCode() {
+  let c;
+  try { c = localStorage.getItem('falsete-sala'); } catch { /* sin guardado, dura lo que dure la página */ }
+  if (isCode(c)) return c;
+  c = newCode();
+  try { localStorage.setItem('falsete-sala', c); } catch { /* ídem */ }
+  return c;
+}
+
 /**
  * Conecta la pantalla. `look()` da { note, color } de lo que se está cantando.
  */
 export async function initCast({ engine, toast, look, pause }) {
   const $ = (id) => document.getElementById(id);
-  const user = await window.claude.use('user');
-  // sin `user` nadie lo reconoce: entró por el link público o sin aceptar la invitación
-  const host = user ? await user.canEdit() : false;
+  const own = !window.claude?.use; // página propia: alcanza con el link, sin cuentas
+  let host, code;
+  if (own) {
+    const link = new URLSearchParams(location.hash.slice(1)).get('oir');
+    host = !isCode(link);
+    code = host ? myCode() : link;
+    addEventListener('hashchange', () => location.reload());
+  } else {
+    const user = await window.claude.use('user');
+    // sin `user` nadie lo reconoce: entró por el link público o sin aceptar la invitación
+    host = user ? await user.canEdit() : false;
+  }
   let room = null, failed = false;
   let casting = null, enc = null, heard = 0; // quien canta
   let ear = null, offered = false, lock = null; // quien escucha
@@ -165,7 +185,16 @@ export async function initCast({ engine, toast, look, pause }) {
     Object.assign(next, { i: 0 }, streamEncoder(engine.ctx.sampleRate, send));
     engine.startCast((pcm) => next.push(pcm));
   }
+  const link = () => `${location.origin}${location.pathname}#oir=${code}`;
+  function share() {
+    const copy = () => navigator.clipboard.writeText(link())
+      .then(() => toast('Link copiado. Pegalo en WhatsApp.', 6000))
+      .catch(() => prompt('Copiá este link y mandalo:', link()));
+    if (!navigator.share) return copy();
+    navigator.share({ text: 'Escuchame cantar en vivo:', url: link() }).catch((e) => { if (e.name !== 'AbortError') copy(); });
+  }
   async function go() {
+    if (own) room.connect();
     try { await engine.ensure(); } catch { return toast('Este navegador no puede transmitir.'); }
     casting = Math.random().toString(36).slice(2);
     room.presence({ vivo: { id: casting } }).catch(() => {});
@@ -229,14 +258,16 @@ export async function initCast({ engine, toast, look, pause }) {
     put($('livecast'), !host ? 'Escuchar en vivo'
       : casting ? (heard ? `En vivo: ${heard} escuchando` : 'En vivo: nadie aún') : 'Que te escuchen');
     put($('caststate'), casting ? `Estás en vivo y ${heard ? people(heard) : 'todavía no escucha nadie'}.` : '');
-    put($('castgo'), casting ? 'Dejar de transmitir' : 'Empezar a transmitir');
+    put($('castgo'), casting ? 'Dejar de transmitir' : own ? 'Mandar el link' : 'Empezar a transmitir');
+    $('castlink').hidden = !own || !casting;
+    if (own && casting && !room.online()) put($('caststate'), 'Conectando…');
     if ($('hear').hidden) return;
     const now = ear?.now();
     put($('hearnote'), now?.note || '');
     if (now?.color) $('hear').style.setProperty('--c', now.color);
     $('heargo').hidden = !!ear || failed;
-    put($('hearmsg'), failed ? 'Para escuchar falta aceptar la invitación. Abrí el mail de Claude, tocá «View invitation» y entrá con tu cuenta. Si ya la aceptaste, recargá esta página.'
-      : !room ? 'Conectando…'
+    put($('hearmsg'), failed ? own ? 'Este navegador no puede escuchar la transmisión. Probá abrir el link en Safari o Chrome.' : 'Para escuchar falta aceptar la invitación. Abrí el mail de Claude, tocá «View invitation» y entrá con tu cuenta. Si ya la aceptaste, recargá esta página.'
+      : !room || (own && !room.online()) ? 'Conectando…'
         : ear && ear.ctx.state !== 'running' ? 'Está en pausa. Tocá la pantalla para seguir escuchando.'
           : now ? 'En vivo. Te llega unos segundos después.'
             : live ? (ear ? 'Ya viene el sonido…' : 'Hay alguien cantando en vivo.')
@@ -244,7 +275,13 @@ export async function initCast({ engine, toast, look, pause }) {
                 : 'Todavía no empezó. Tocá Escuchar y quedate por acá: cuando arranque, suena sola.');
   }
   $('livecast').onclick = () => (host ? $('dlgcast').showModal() : open());
-  $('castgo').onclick = () => (casting ? stop() : go());
+  $('castgo').onclick = () => {
+    if (casting) return stop();
+    go();
+    if (own) share(); // en el mismo toque: el menú de compartir lo exige
+  };
+  $('castlink').onclick = share;
+  if (own) { $('caststeps').hidden = true; $('castown').hidden = false; }
   setInterval(() => { if (!$('hear').hidden) paint(); }, 80);
 
   if (!host) open(); // quien llega invitado viene a escuchar
@@ -253,7 +290,10 @@ export async function initCast({ engine, toast, look, pause }) {
     if (casting) stop();
     paint();
   };
-  room = await window.claude.use('room');
+  if (own) {
+    room = await airRoom(code).catch(() => null);
+    if (room && !host) room.connect();
+  } else room = await window.claude.use('room');
   if (!room) return down();
   room.onPeers(() => {
     const n = others().filter((p) => p.presence.oye).length;

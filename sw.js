@@ -1,7 +1,7 @@
 /* Primero la red, y si no hay, la copia guardada: siempre actualizado, y anda sin internet. */
-const CACHE = 'falsete-5';
+const CACHE = 'falsete-6';
 const FILES = [
-  './', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/stage.js', 'js/presets.js', 'js/theory.js', 'js/takes.js', 'js/cast.js',
+  './', 'css/app.css', 'js/app.js', 'js/engine.js', 'js/stage.js', 'js/presets.js', 'js/theory.js', 'js/takes.js', 'js/cast.js', 'js/air.js',
   'js/demo-voice.js', 'js/analysis.js', 'js/beats.js', 'js/worker.js', 'js/mp3-worker.js', 'vendor/lamejs.iife.js',
   'audio/voice-engine.js', 'audio/recorder.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png',
 ];
