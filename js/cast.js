@@ -141,7 +141,8 @@ export class Listener {
 export async function initCast({ engine, toast, look, pause }) {
   const $ = (id) => document.getElementById(id);
   const user = await window.claude.use('user');
-  const host = user ? await user.canEdit() : true;
+  // sin `user` nadie lo reconoce: entró por el link público o sin aceptar la invitación
+  const host = user ? await user.canEdit() : false;
   let room = null, failed = false;
   let casting = null, enc = null, heard = 0; // quien canta
   let ear = null, offered = false, lock = null; // quien escucha
@@ -234,7 +235,7 @@ export async function initCast({ engine, toast, look, pause }) {
     put($('hearnote'), now?.note || '');
     if (now?.color) $('hear').style.setProperty('--c', now.color);
     $('heargo').hidden = !!ear || failed;
-    put($('hearmsg'), failed ? 'No pude conectarme. Fijate de haber entrado a Claude con la cuenta que invitaron y recargá la página.'
+    put($('hearmsg'), failed ? 'Para escuchar falta aceptar la invitación. Abrí el mail de Claude, tocá «View invitation» y entrá con tu cuenta. Si ya la aceptaste, recargá esta página.'
       : !room ? 'Conectando…'
         : ear && ear.ctx.state !== 'running' ? 'Está en pausa. Tocá la pantalla para seguir escuchando.'
           : now ? 'En vivo. Te llega unos segundos después.'
