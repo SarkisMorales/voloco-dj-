@@ -460,6 +460,23 @@ export class LiveEngine extends EventTarget {
     s.disconnect();
   }
 
+  /* ---- Transmisión ---- */
+  /** Manda a `onPcm` todo lo que se oye (voz con efectos, beat y canales), aunque "Oírme" esté apagado. */
+  startCast(onPcm) {
+    const { n, ctx } = this;
+    if (!n.cast) {
+      n.cast = new AudioWorkletNode(ctx, 'take-recorder', { numberOfInputs: 2, numberOfOutputs: 1 });
+      for (const from of [n.bus, n.beatGain, n.back]) from.connect(n.cast, 0, 0);
+      n.cast.connect(ctx.destination); // mudo, como el grabador
+    }
+    n.cast.port.onmessage = ({ data }) => { if (data.voice) onPcm(data.voice); };
+    n.cast.port.postMessage({ start: 0 });
+  }
+  stopCast() {
+    this.n.cast.port.onmessage = null;
+    this.n.cast.port.postMessage('stop');
+  }
+
   /* ---- Grabación ---- */
   /** `at`: instante del contexto en el que arranca (0 = ya). */
   startRec(at = 0) { this.recording = true; this.n.rec.port.postMessage({ start: at }); }

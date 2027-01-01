@@ -18,9 +18,22 @@ self.mp3Encode = (pcm, sampleRate, onProgress) => {
   return parts;
 };
 
+/** Para transmitir: codifica a medida que llega. A 96 kbps el propio codificador baja a 32 kHz. */
+self.mp3Stream = (sampleRate) => {
+  const enc = new lamejs.Mp3Encoder(2, sampleRate, 96);
+  return (pcm) => {
+    const n = pcm.length / 2, L = new Int16Array(n), R = new Int16Array(n);
+    for (let j = 0; j < n; j++) { L[j] = pcm[j * 2]; R[j] = pcm[j * 2 + 1]; }
+    return new Uint8Array(enc.encodeBuffer(L, R));
+  };
+};
+
 if (self.importScripts) {
   importScripts('../vendor/lamejs.iife.js');
-  onmessage = ({ data: { pcm, sampleRate } }) => {
+  let stream;
+  onmessage = ({ data: { pcm, sampleRate, stream: rate, push } }) => {
+    if (rate) return void (stream = mp3Stream(rate));
+    if (push) { const bytes = stream(push); return postMessage({ bytes }, [bytes.buffer]); }
     postMessage({ parts: mp3Encode(pcm, sampleRate, (progress) => postMessage({ progress })) });
   };
 }

@@ -1,6 +1,6 @@
 # Falsete
 
-App web para cantar en vivo con autotune, armonías y efectos. Corre en el navegador del celular o la compu, se instala como app y funciona sin conexión. El audio se procesa en tu dispositivo: no se sube nada a ningún lado.
+App web para cantar en vivo con autotune, armonías y efectos. Corre en el navegador del celular o la compu, se instala como app y funciona sin conexión. El audio se procesa en tu dispositivo y no se sube a ningún lado, salvo que elijas transmitir en vivo.
 
 ## Probarla
 
@@ -23,6 +23,7 @@ Abrí `http://localhost:5173`, ponete auriculares **con cable** y tocá **Cantar
 - **Grabar**: cuenta cuatro antes de arrancar para que entres a tiempo (se puede apagar).
 - **Canales**: sobre una toma podés grabar hasta 3 voces más, cada una con su estilo, su volumen y la opción de quitarla.
 - **Tomas**: voz y beat se guardan por separado y se nivelan solos, aunque el micrófono sea bajito; ajustás el volumen de cada una y la sincronía después, y exportás MP3, WAV o sólo la voz. Si la página se cierra grabando, al volver se recupera lo que habías cantado.
+- **Transmitir en vivo** (sólo en la versión que corre dentro de Claude): otra persona abre el link y te escucha mientras cantás, con unos segundos de demora.
 - **Letra**: la pegás en su pestaña y la leés mientras cantás.
 
 ### Teclado
@@ -57,6 +58,7 @@ js/stage.js          Dibujo de la afinación en vivo
 js/presets.js        Estilos y pads (para agregar uno, se edita acá)
 js/beats.js          Beats incluidos (se sintetizan, no hay archivos de audio)
 js/analysis.js       Detección de tonalidad y tempo
+js/cast.js           Transmisión en vivo: codifica, manda y empalma del otro lado
 js/worker.js         Corre el análisis y las bases en otro hilo
 js/takes.js          Tomas: almacenamiento, mezcla y exportación
 audio/voice-engine.js  Motor de voz (AudioWorklet)

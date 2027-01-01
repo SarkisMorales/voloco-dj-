@@ -104,7 +104,7 @@ export function encodeWav(pcm, sampleRate, channels = 2) {
   return new Blob([head.buffer, pcm], { type: 'audio/wav' });
 }
 
-const script = (path) => new Promise((ok, no) => {
+export const script = (path) => new Promise((ok, no) => {
   const el = document.createElement('script');
   el.src = new URL(path, import.meta.url);
   el.onload = ok;

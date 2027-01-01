@@ -7,6 +7,7 @@ import {
   saveLayer, saveTake,
 } from './takes.js';
 import { BEATS } from './beats.js';
+import { initCast } from './cast.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -592,7 +593,7 @@ function paintBeat() {
   $('beatctl').hidden = !engine.beat;
   $('beatfile').hidden = !mine;
   if (engine.beat) $('bdur').textContent = mmss(engine.beat.duration);
-  $('livebeat').textContent = S.beatKind ? `Beat: ${BEATS[S.beatKind].name}` : mine ? `Beat: ${fileBeat.name}` : 'Meter un beat para cantar encima';
+  $('livebeat').textContent = S.beatKind ? `Beat: ${BEATS[S.beatKind].name}` : mine ? `Beat: ${fileBeat.name}` : 'Meter un beat';
   paintPlay();
 }
 
@@ -1084,6 +1085,14 @@ loadTakes().then((t) => {
   if (e?.message === 'blocked') toast('Hay otra pestaña de Falsete abierta con la versión anterior. Cerrala y recargá esta para ver tus tomas.', 12000);
 });
 $('presets').querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+
+if (inClaude) {
+  initCast({
+    engine, toast,
+    look: () => ({ note: engine.live && $('note').style.opacity === '1' ? shown : '', color: current().color }),
+    pause: () => { stopPlayer(); if (engine.beatPlaying) { engine.pauseBeat(); paintPlay(); } engine.stopSource(); },
+  }).catch(() => {});
+}
 
 if ('serviceWorker' in navigator && !inClaude && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

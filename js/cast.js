@@ -1,0 +1,272 @@
+import { script } from './takes.js';
+
+/* Transmisión en vivo: quien canta manda la mezcla en MP3, de a pedacitos, por la sala del
+ * artifact (`room`), y quien escucha los va empalmando con un par de segundos de reserva. */
+export const GROUP = 6;       // cuadros por mensaje: unos 216 ms, y entra en los 4 KB que admite la sala
+const LEAD = 2;               // segundos de reserva al escuchar, para aguantar los baches de la red
+const FADE = 160;             // muestras de fundido entre un pedazo y el siguiente
+const RATES = [44100, 48000, 32000];
+const KBPS = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+
+/** Corta un MP3 (MPEG-1 capa III) en cuadros. */
+export function splitFrames(u8) {
+  const frames = [];
+  let rate = 0;
+  for (let k = 0; k + 4 <= u8.length;) {
+    const br = KBPS[u8[k + 2] >> 4], sr = RATES[(u8[k + 2] >> 2) & 3];
+    if (u8[k] !== 0xff || (u8[k + 1] & 0xfe) !== 0xfa || !br || !sr) break;
+    const size = Math.floor((144000 * br) / sr) + ((u8[k + 2] >> 1) & 1);
+    if (k + size > u8.length) break;
+    frames.push(u8.subarray(k, k + size));
+    rate = sr;
+    k += size;
+  }
+  return { frames, rate };
+}
+
+/** Junta cuadros sueltos en grupos de GROUP. */
+export function grouper(onGroup) {
+  let held = [];
+  return (u8) => {
+    held.push(...splitFrames(u8).frames);
+    while (held.length >= GROUP) onGroup(join(held.splice(0, GROUP)));
+  };
+}
+const join = (list) => {
+  const out = new Uint8Array(list.reduce((n, f) => n + f.length, 0));
+  let k = 0;
+  for (const f of list) { out.set(f, k); k += f.length; }
+  return out;
+};
+const toText = (u8) => btoa(String.fromCharCode(...u8));
+const fromText = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** Codificador continuo, en otro hilo si se puede. */
+function streamEncoder(sampleRate, onBytes) {
+  let push, worker;
+  const here = async () => {
+    worker = null;
+    push = () => {};
+    if (!self.lamejs) await script('../vendor/lamejs.iife.js');
+    if (!self.mp3Stream) await script('./mp3-worker.js');
+    const enc = self.mp3Stream(sampleRate);
+    push = (pcm) => onBytes(enc(pcm));
+  };
+  try {
+    worker = new Worker(new URL('./mp3-worker.js', import.meta.url));
+    worker.onmessage = ({ data }) => onBytes(data.bytes);
+    worker.onerror = () => { worker.terminate(); here().catch(() => {}); };
+    worker.postMessage({ stream: sampleRate });
+    push = (pcm) => worker.postMessage({ push: pcm }, [pcm.buffer]);
+  } catch { here().catch(() => {}); }
+  return { push: (pcm) => push(pcm), stop: () => { push = () => {}; worker?.terminate(); } };
+}
+
+/** Reproduce lo que llega. `onNow({ note, color })` avisa qué se está oyendo. */
+export class Listener {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.sources = new Set();
+    this.marks = [];
+    this.id = null;
+    this.heard = 0;
+  }
+
+  #reset() {
+    for (const s of this.sources) { try { s.stop(); } catch { /* ya terminó */ } }
+    this.sources.clear();
+    this.marks = [];
+  }
+
+  /** Pasa un mensaje a audio: [L, R] con FADE muestras de más al principio, para fundir. */
+  async decode(bytes, before) {
+    const { frames, rate } = splitFrames(bytes);
+    if (!frames.length) throw new Error('mp3');
+    // Un cuadro MP3 se apoya en el anterior, así que se decodifica con los dos previos delante.
+    const buf = await new OfflineAudioContext(2, 1, rate).decodeAudioData(join([...before, ...frames]).buffer);
+    const want = frames.length * 1152 + FADE, n = Math.min(want, buf.length);
+    const out = new AudioBuffer({ length: n, numberOfChannels: 2, sampleRate: rate });
+    for (let c = 0; c < 2; c++) {
+      const d = buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)).slice(-n);
+      for (let i = 0; i < FADE; i++) { d[i] *= i / FADE; d[n - 1 - i] *= i / FADE; }
+      out.copyToChannel(d, c);
+    }
+    return { out, dur: (frames.length * 1152) / rate };
+  }
+
+  async take({ id, i, d, note, color }) {
+    const now = performance.now();
+    if (typeof d !== 'string' || !Number.isInteger(i)) return;
+    if (id !== this.id) {
+      if (this.id != null && now - this.heard < 3000) return; // ya se escucha otra
+      this.#reset();
+      this.id = id;
+      this.tail = this.base = null;
+    }
+    this.heard = now;
+    const bytes = fromText(d);
+    const before = this.tail?.i === i - 1 ? this.tail.frames : [];
+    this.tail = { i, frames: splitFrames(bytes).frames.slice(-2) };
+    const { out, dur } = await this.decode(bytes, before);
+    const { ctx } = this;
+    if (id !== this.id || ctx.state !== 'running') return;
+    let at = this.base == null ? 0 : this.base + i * dur;
+    if (at < ctx.currentTime + 0.03 || at > ctx.currentTime + LEAD + 4) {
+      if (at) this.#reset();
+      at = ctx.currentTime + LEAD;
+      this.base = at - i * dur;
+    }
+    const s = ctx.createBufferSource();
+    s.buffer = out;
+    s.connect(ctx.destination);
+    s.onended = () => this.sources.delete(s);
+    s.start(at);
+    this.sources.add(s);
+    this.marks.push({ at, end: at + dur, note: typeof note === 'string' ? note.slice(0, 5) : '', color: /^#[0-9a-f]{6}$/i.test(color) ? color : '' });
+  }
+
+  /** Qué está sonando en este instante, o null si no hay nada. */
+  now() {
+    const t = this.ctx.currentTime;
+    while (this.marks.length && this.marks[0].end < t) this.marks.shift();
+    return this.marks[0]?.at <= t ? this.marks[0] : null;
+  }
+
+  close() { this.#reset(); this.ctx.close().catch(() => {}); }
+}
+
+/**
+ * Conecta la pantalla. `look()` da { note, color } de lo que se está cantando.
+ */
+export async function initCast({ engine, toast, look, pause }) {
+  const $ = (id) => document.getElementById(id);
+  const user = await window.claude.use('user');
+  const host = user ? await user.canEdit() : true;
+  let room = null, failed = false;
+  let casting = null, enc = null, heard = 0; // quien canta
+  let ear = null, offered = false, lock = null; // quien escucha
+
+  const others = () => (room ? room.peers().filter((p) => !p.sameTab && p.kind === 'viewer') : []);
+  const onAir = () => others().some((p) => p.presence.vivo);
+
+  /* ---- Cantar ---- */
+  async function feed() {
+    const want = !!casting && heard > 0;
+    if (want === !!enc) return;
+    if (!want) { engine.stopCast(); enc.stop(); enc = null; return; }
+    const id = casting, next = (enc = {});
+    const send = grouper((g) => {
+      if (enc !== next) return;
+      room.emit('audio', { id, i: next.i++, d: toText(g), ...look() }).catch((e) => {
+        if (e.code === 'not_permitted' || e.code === 'revoked') { stop(); toast('No pude seguir transmitiendo.'); }
+      });
+    });
+    Object.assign(next, { i: 0 }, streamEncoder(engine.ctx.sampleRate, send));
+    engine.startCast((pcm) => next.push(pcm));
+  }
+  async function go() {
+    try { await engine.ensure(); } catch { return toast('Este navegador no puede transmitir.'); }
+    casting = Math.random().toString(36).slice(2);
+    room.presence({ vivo: { id: casting } }).catch(() => {});
+    paint();
+    feed();
+    toast(heard ? 'Estás en vivo y ya te escuchan.' : 'Estás en vivo. Te aviso cuando alguien se sume a escuchar.', 6000);
+  }
+  function stop() {
+    casting = null;
+    room.presence({ vivo: null }).catch(() => {});
+    feed();
+    paint();
+  }
+
+  /* ---- Escuchar ---- */
+  function open() {
+    $('hear').hidden = false;
+    $('app').inert = true;
+    paint();
+  }
+  function close() {
+    $('hear').hidden = true;
+    $('app').inert = false;
+    ear?.close();
+    ear = null;
+    lock?.release().catch(() => {});
+    lock = null;
+    room?.presence({ oye: null }).catch(() => {});
+    paint();
+  }
+  async function awake() {
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* opcional */ }
+  }
+  $('heargo').onclick = async () => {
+    pause();
+    engine.session('playback');
+    const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
+    const ready = ctx.resume(); // dentro del toque, para que el navegador deje sonar
+    ear = new Listener(ctx);
+    ctx.onstatechange = paint;
+    awake();
+    await ready.catch(() => {});
+    room?.presence({ oye: true }).catch(() => {});
+    paint();
+  };
+  $('hearout').onclick = close;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !ear) return;
+    awake();
+    ear.ctx.resume().catch(() => {});
+  });
+  $('hear').addEventListener('pointerdown', () => { if (ear && ear.ctx.state !== 'running') ear.ctx.resume().catch(() => {}); });
+
+  /* ---- Pantalla ---- */
+  const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+  const people = (n) => (n === 1 ? 'te escucha 1 persona' : `te escuchan ${n} personas`);
+  function paint() {
+    const live = onAir();
+    $('livecast').hidden = host ? !room || failed : false;
+    $('livecast').classList.toggle('on', !!casting);
+    put($('livecast'), !host ? 'Escuchar en vivo'
+      : casting ? (heard ? `En vivo: ${heard} escuchando` : 'En vivo: nadie aún') : 'Que te escuchen');
+    put($('caststate'), casting ? `Estás en vivo y ${heard ? people(heard) : 'todavía no escucha nadie'}.` : '');
+    put($('castgo'), casting ? 'Dejar de transmitir' : 'Empezar a transmitir');
+    if ($('hear').hidden) return;
+    const now = ear?.now();
+    put($('hearnote'), now?.note || '');
+    if (now?.color) $('hear').style.setProperty('--c', now.color);
+    $('heargo').hidden = !!ear || failed;
+    put($('hearmsg'), failed ? 'No pude conectarme. Fijate de haber entrado a Claude con la cuenta que invitaron y recargá la página.'
+      : !room ? 'Conectando…'
+        : ear && ear.ctx.state !== 'running' ? 'Está en pausa. Tocá la pantalla para seguir escuchando.'
+          : now ? 'En vivo. Te llega unos segundos después.'
+            : live ? (ear ? 'Ya viene el sonido…' : 'Hay alguien cantando en vivo.')
+              : ear ? 'Todavía no empezó. Dejá esta pantalla abierta: cuando arranque, suena sola.'
+                : 'Todavía no empezó. Tocá Escuchar y quedate por acá: cuando arranque, suena sola.');
+  }
+  $('livecast').onclick = () => (host ? $('dlgcast').showModal() : open());
+  $('castgo').onclick = () => (casting ? stop() : go());
+  setInterval(() => { if (!$('hear').hidden) paint(); }, 80);
+
+  if (!host) open(); // quien llega invitado viene a escuchar
+  const down = () => {
+    failed = true;
+    if (casting) stop();
+    paint();
+  };
+  room = await window.claude.use('room');
+  if (!room) return down();
+  room.onPeers(() => {
+    const n = others().filter((p) => p.presence.oye).length;
+    if (casting && n > heard) toast(n === 1 ? 'Ya te están escuchando.' : `Ya son ${n} escuchándote.`);
+    heard = n;
+    feed();
+    paint();
+    if (!onAir()) offered = false;
+    else if (host && !casting && !offered && $('hear').hidden) {
+      offered = true;
+      toast('Hay una transmisión en vivo.', 12000, { label: 'Escuchar', run: open });
+    }
+  }, down);
+  room.on('audio', (m) => { if (ear && !m.sameTab && m.data) ear.take(m.data).catch(() => {}); });
+  if (ear) room.presence({ oye: true }).catch(() => {});
+  paint();
+}

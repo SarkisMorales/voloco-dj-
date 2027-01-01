@@ -60,7 +60,7 @@
         <label class="check"><input type="checkbox" id="latch"><span>Dejar fijos</span></label>
         <p class="hint" id="padhint">Mantené apretado mientras cantás.</p>
       </div>
-      <button type="button" id="livebeat"></button>
+      <div id="extras"><button type="button" id="livebeat"></button><button type="button" id="livecast" hidden></button></div>
     </section>
 
     <section class="panel" data-tab="voice" aria-label="Voz">
@@ -147,6 +147,28 @@
     <div class="row"><button class="big" value="ok">Guardar</button><button class="alt" value="">Cancelar</button></div>
   </form>
 </dialog>
+
+<dialog id="dlgcast" aria-labelledby="dlgc">
+  <form method="dialog">
+    <h2 id="dlgc">Que te escuchen en vivo</h2>
+    <p>Tu voz con los efectos y el beat le llega a otra persona, esté donde esté, unos segundos después.</p>
+    <ol>
+      <li>Invitá a esa persona con su mail. Para entrar necesita una cuenta de Claude.</li>
+      <li>Que abra el link y toque <b>Escuchar</b>.</li>
+      <li>Empezá a transmitir y cantá como siempre.</li>
+    </ol>
+    <claude-share hidden><button type="button" class="ghost">Invitar</button></claude-share>
+    <p class="hint" id="caststate"></p>
+    <div class="row"><button class="big" id="castgo" value="ok"></button><button class="alt" value="">Cerrar</button></div>
+  </form>
+</dialog>
+
+<section id="hear" aria-label="Escuchar en vivo" hidden>
+  <b id="hearnote" aria-hidden="true"></b>
+  <p id="hearmsg" role="status"></p>
+  <button type="button" id="heargo" class="big">Escuchar</button>
+  <button type="button" id="hearout" class="alt">Ir a Falsete para cantar yo</button>
+</section>
 
 <div id="toast"><span role="status" aria-live="polite"></span><button type="button" hidden></button></div>
 <audio id="player" hidden></audio>
