@@ -82,7 +82,38 @@ export class Listener {
     this.heard = 0;
     this.loud = 0;  // último momento en que llegó algo que no era silencio
     this.bad = 0;   // pedazos seguidos que no se pudieron abrir
+    this.top = 0;   // pico reciente, para llevar una voz bajita a buen volumen
+    this.level = ctx.createGain();
+    this.out = new DynamicsCompressorNode(ctx, { threshold: -6, knee: 6, ratio: 12, attack: 0.003, release: 0.2 });
+    this.level.connect(this.out).connect(ctx.destination);
     decoder();
+  }
+
+  /** Camino alternativo: en vez de ir directo al parlante, sale por un reproductor común. */
+  reroute(el) {
+    this.out.disconnect();
+    if (this.viaPlayer) { el.srcObject = null; this.out.connect(this.ctx.destination); }
+    else {
+      const to = this.ctx.createMediaStreamDestination();
+      this.out.connect(to);
+      el.srcObject = to.stream;
+      el.play().catch(() => {});
+    }
+    this.viaPlayer = !this.viaPlayer;
+  }
+
+  /** Timbre de prueba, para saber si el celular está sacando sonido. */
+  chime() {
+    [660, 880].forEach((f, i) => {
+      const t = this.ctx.currentTime + 0.1 + i * 0.22, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.4, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+      o.connect(g).connect(this.out);
+      o.start(t);
+      o.stop(t + 0.55);
+    });
   }
 
   #reset() {
@@ -142,7 +173,9 @@ export class Listener {
     }
     const s = ctx.createBufferSource();
     s.buffer = out;
-    s.connect(ctx.destination);
+    s.connect(this.level);
+    this.top = Math.max(peak, this.top * 0.99);
+    if (this.top > 0.02) this.level.gain.setTargetAtTime(Math.min(6, Math.max(1, 0.8 / this.top)), at, 0.3);
     s.onended = () => this.sources.delete(s);
     s.start(at);
     this.sources.add(s);
@@ -157,6 +190,18 @@ export class Listener {
   }
 
   close() { this.#reset(); this.ctx.close().catch(() => {}); }
+}
+
+/** Un segundo de silencio en WAV. En iPhone, tener un reproductor común andando hace que el resto de
+ * la página también suene con el modo silencio puesto. */
+function silence() {
+  const n = 8000, b = new DataView(new ArrayBuffer(44 + n));
+  const str = (k, s) => [...s].forEach((c, i) => b.setUint8(k + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); b.setUint32(4, 36 + n, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true);
+  b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, n, true); b.setUint32(28, n, true);
+  b.setUint16(32, 1, true); b.setUint16(34, 8, true); str(36, 'data'); b.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
 }
 
 /** El código de quien canta no cambia: el link que mandó una vez sirve siempre. */
@@ -188,6 +233,7 @@ export async function initCast({ engine, toast, look, pause, sing }) {
   }
   let room = null, failed = false;
   let casting = null, enc = null, heard = 0; // quien canta
+  const quiet = new Audio(), player = new Audio(); // quien escucha: ver silence() y reroute()
   let ear = null, offered = false, lock = null; // quien escucha
 
   const others = () => (room ? room.peers().filter((p) => !p.sameTab && p.kind === 'viewer') : []);
@@ -244,6 +290,8 @@ export async function initCast({ engine, toast, look, pause, sing }) {
     $('hear').hidden = true;
     $('app').inert = false;
     ear?.close();
+    quiet.pause();
+    player.srcObject = null;
     ear = null;
     lock?.release().catch(() => {});
     lock = null;
@@ -256,14 +304,25 @@ export async function initCast({ engine, toast, look, pause, sing }) {
   $('heargo').onclick = async () => {
     pause();
     engine.session('playback');
+    quiet.src ||= silence();
+    quiet.loop = true;
+    quiet.play().catch(() => {});
     const ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
     const ready = ctx.resume(); // dentro del toque, para que el navegador deje sonar
     ear = new Listener(ctx);
     ctx.onstatechange = paint;
     awake();
     await ready.catch(() => {});
+    ear?.chime();
     room?.presence({ oye: true }).catch(() => {});
     paint();
+  };
+  $('hearfix').onclick = () => {
+    if (!ear) return;
+    quiet.play().catch(() => {});
+    ear.ctx.resume().catch(() => {});
+    ear.reroute(player);
+    ear.chime();
   };
   $('hearout').onclick = close;
   document.addEventListener('visibilitychange', () => {
@@ -292,7 +351,7 @@ export async function initCast({ engine, toast, look, pause, sing }) {
     put($('hearnote'), now?.note || '');
     if (now?.color) $('hear').style.setProperty('--c', now.color);
     $('heargo').hidden = !!ear || failed;
-    $('hearhint').hidden = !now || performance.now() - ear.loud > 5000;
+    $('hearhint').hidden = $('hearfix').hidden = !ear || failed;
     put($('hearmsg'), failed ? own ? 'Este navegador no puede escuchar la transmisión. Probá abrir el link en Safari o Chrome.' : 'Para escuchar falta aceptar la invitación. Abrí el mail de Claude, tocá «View invitation» y entrá con tu cuenta. Si ya la aceptaste, recargá esta página.'
       : !room || (own && !room.online()) ? 'Conectando…'
         : ear && ear.ctx.state !== 'running' ? 'Está en pausa. Tocá la pantalla para seguir escuchando.'
